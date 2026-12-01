@@ -1,0 +1,46 @@
+name: Friction
+description: Something that makes secret-guard harder to use than it needs to be (setup, audit output, messages, docs).
+title: "[friction] "
+labels: ["friction"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste a real secret; replace any credential-looking value with an obviously fake one.
+        If something was blocked that should not have been, use the **False positive** form instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What were you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: What got in the way?
+      description: The step, message or output that was confusing, slow or unnecessary.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would have helped?
+  - type: dropdown
+    id: audience
+    attributes:
+      label: How do you use the plugin?
+      options:
+        - Individual (user settings)
+        - Team (project settings)
+        - Organization (managed settings)
+        - Not sure
+  - type: input
+    id: plugin-version
+    attributes:
+      label: secret-guard version
+      placeholder: "0.1.0"
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      description: Output of `claude --version`.

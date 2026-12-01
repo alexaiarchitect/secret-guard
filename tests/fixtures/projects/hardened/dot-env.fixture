@@ -1,0 +1,3 @@
+# FAKE demo values - not real credentials
+STRIPE_SECRET_KEY=sk_test_DEMO_ONLY_4f9a2c7e1b
+DATABASE_URL=postgres://app:Demo-Passw0rd@db.internal:5432/shop

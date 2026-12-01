@@ -1,0 +1,15 @@
+{
+  "name": "alexaiarchitect-secret-guard",
+  "description": "Claude Code plugin for safe secret handling: enforce, set up, audit and guide.",
+  "owner": {
+    "name": "Alex",
+    "email": "alex@alexaiarchitect.com"
+  },
+  "plugins": [
+    {
+      "name": "secret-guard",
+      "source": "./",
+      "description": "Hooks, setup, audit and guidance for keeping secrets out of Claude Code sessions."
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+name: False positive
+description: A command or path that was blocked but should not have been.
+title: "[false positive] "
+labels: ["false-positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks: a guard that blocks normal work gets uninstalled, so these reports matter. Never paste a real secret;
+        replace any credential-looking value with an obviously fake one such as `sk_test_DEMO_ONLY_0000`.
+  - type: textarea
+    id: blocked
+    attributes:
+      label: Command or path that was wrongly blocked
+      description: The exact command, or the file path the tool tried to use.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Block message
+      description: The reason secret-guard gave, as shown in the transcript.
+      render: text
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it should be allowed
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Tool name
+      placeholder: Bash, Read, Edit, an MCP tool name ...
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: secret-guard version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      description: Output of `claude --version`.
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Ubuntu 24.04, WSL2 ...
+    validations:
+      required: true
+  - type: input
+    id: bash
+    attributes:
+      label: bash version
+      description: Output of `bash --version | head -1`.
+    validations:
+      required: true

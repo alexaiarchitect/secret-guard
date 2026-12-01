@@ -1,0 +1,86 @@
+# secret-guard: commands that print environment variables or stored secrets. Data, not code.
+#
+# Format: kind<TAB>regex. Blank lines and lines starting with # are ignored. POSIX extended regular expressions,
+# portable to BSD and GNU grep -E (no \d, \b, \s, lookarounds or PCRE).
+#
+# Kinds:
+#   dump        matched case-insensitively against one simple command, normalised to "name arg arg ..." with
+#               leading VAR=value assignments and wrappers (sudo, env with a command, nohup, ...) removed.
+#   printer     same, for commands that print a stored secret. Allowed when the value never reaches Claude:
+#               stdout redirected to /dev/null, piped straight into a consumer that does not display it
+#               (docker login --password-stdin, wc -c), or a $(...) substitution consumed by a command that does
+#               not display it (curl -H "Authorization: Bearer $(gcloud auth print-access-token)").
+#               "pass NAME" / "pass show" / "pass grep" are handled in pre-tool-use.sh (pass_prints).
+#   code        matched case-sensitively against inline interpreter code (python -c, node -e/-p, ruby -e,
+#               perl -e, awk programs, heredocs fed to an interpreter, code piped into an interpreter).
+#   jqcode      matched against a jq/yq filter.
+#   secretname  matched case-insensitively against variable NAMES that echo/printf would print.
+#
+# Handled in pre-tool-use.sh because a regex cannot tell them apart (kept here as documentation):
+#   env         a dump when no command follows its options and NAME=value assignments; a launcher otherwise
+#   declare     with -p, or with only flags (other than -f/-F) and no names; "declare -a arr" is fine
+#   typeset     as declare
+#   launchers   op run, doppler run, aws-vault exec, dotenv/dotenvx run, direnv exec, chamber exec, infisical run,
+#               teller run, envconsul, summon, sops exec-env: transparent; the command after "--" (or the
+#               --command= string) is checked with the same rules
+
+dump	^printenv( |$)
+dump	^export( +-p)*$
+dump	^set$
+dump	^compgen( +-[A-Za-z]+)* +-[A-Za-z]*[ev]
+dump	^ps( .*)? [A-Za-z]*e[A-Za-z]*( |$)
+dump	(^| )env:[\/]?( |$)
+dump	\[(system\.)?environment\]::getenvironmentvariables
+dump	^(npm|pnpm) (run|run-script) env( |$)
+dump	^launchctl (getenv|export)( |$)
+
+printer	^security (find-generic-password|find-internet-password)( .*)? -[A-Za-z]*[wg][A-Za-z]*( |$)
+printer	^security dump-keychain( .*)? -[A-Za-z]*d
+printer	^gh auth token( |$)
+printer	^python[0-9.]* -m dotenv( .*)? (list|get)( |$)
+printer	^direnv export( |$)
+printer	^terraform (show|output|state pull)( |$)
+printer	^docker( |-)compose( .*)? config( |$)
+printer	^podman-compose( .*)? config( |$)
+printer	^sops( .*)? (-d|--decrypt)( |$)
+printer	^sops( .*)? decrypt( |$)
+printer	^gh auth status( .*)? (-t|--show-token)( |$)
+printer	^aws configure get .*(secret|token|key)
+printer	^aws configure export-credentials( |$)
+printer	^aws sso get-role-credentials( |$)
+printer	^aws (ecr|ecr-public) get-login-password( |$)
+printer	^aws (sts get-session-token|codeartifact get-authorization-token|secretsmanager get-secret-value)( |$)
+printer	^aws ssm get-parameters?( .*)? --with-decryption
+printer	^gcloud auth (application-default )?print-(access|identity)-token
+printer	^az account get-access-token
+printer	^kubectl config view( .*)? --raw
+printer	^kubectl get secrets?( .*)? (-o|--output)( |=)?(json|yaml|jsonpath|go-template|template|custom-columns)
+printer	^op (read|inject)( |$)
+printer	^op item get( .*)? --reveal
+printer	^doppler secrets( |$)
+printer	^vault (read|kv get|login|print token)( |$)
+printer	^gcloud secrets versions access( |$)
+printer	^az keyvault secret show( |$)
+printer	^dotenv( +-[a-z]+ [^ ]+)* (list|get)( |$)
+printer	^dotenvx (get|decrypt --stdout)( |$)
+printer	^chamber (read|export)( |$)
+printer	^infisical secrets( get)?( |$)
+printer	^heroku config(:get)?( |$)
+printer	^secret-tool (lookup|search)( |$)
+printer	^git credential fill( |$)
+printer	^git credential-[a-z]+ get( |$)
+printer	^npm config get .*authtoken
+
+code	os\.environ
+code	os\.getenv|[^A-Za-z_.]getenv\(
+code	process\.env
+code	ENV\[|ENV\.(to_h|to_a|each|fetch|keys|values|inspect|select)|(puts|p|print|pp) ENV
+code	\$ENV\{|%ENV
+code	Deno\.env|Bun\.env|System\.getenv|ENVIRON
+code	dotenv_values
+code	\[(System\.)?Environment\]::GetEnvironmentVariable
+
+jqcode	(^|[^A-Za-z0-9_$.])env([^A-Za-z0-9_]|$)
+jqcode	\$ENV
+
+secretname	SECRET|TOKEN|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|(^|_)AUTH(_|$)|_KEY$|_PAT$|COOKIE|SIGNING|WEBHOOK|DSN$

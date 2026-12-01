@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Propose, show and (only with --apply) write secret-guard's settings, add-only.
+
+A plugin cannot ship permission rules or sandbox settings, so this script puts
+them where Claude Code reads them. It only ever adds: missing deny and ask
+rules, missing sandbox entries, missing .gitignore lines. It never removes or
+rewrites a rule, never adds an allow rule, never loosens a mode or flips a
+stricter boolean, and never writes without --apply. Before changing a file it
+saves a timestamped copy next to it. A settings file with comments, invalid
+JSON, numbers JSON cannot hold (Infinity), duplicate keys or invalid Unicode is
+refused (exit 2), never rewritten. A settings file or .gitignore that is a
+symlink, or that sits in a symlinked `.claude` directory, is refused too: setup
+never reads or writes through a link. Existing entries it leaves alone but that
+may not work (a non-boolean `sandbox.enabled`, a credential entry with an
+unknown mode) are named in a warning.
+
+Targets:
+
+  project  .claude/settings.json gets the deny and ask rules; .gitignore gets the
+           secret file patterns. Never sandbox `mask` or plugin options: Claude
+           Code ignores both in project settings.
+  user     ~/.claude/settings.json gets the home credential-store deny rules (in
+           `~/` form; a single leading `/` would mean ~/.claude) and the strict
+           sandbox block, plus `--env-var` and `--allow-domain` entries. A `mask`
+           entry also adds `network.tlsTerminate: {}`, which is experimental.
+  managed  prints a complete managed-settings.json for an organisation and
+           writes nothing; administrators deploy it (MDM, file or server-managed).
+
+    setup.py [PROJECT_DIR] --target user|project|managed
+             [--env-var NAME[:deny|mask[:host,host]]]... [--allow-domain D]...
+             [--ref SHA] [--dry-run|--apply] [--json] [--home DIR]
+
+--dry-run (the default) prints a preview of every file that would change: the
+entries being added as `+` lines, and for what is already there only key
+paths and counts. A value already in a file is never printed, in any mode.
+It also prints, never writes, the shell-profile line for
+CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and the per-clone install command for teams.
+
+Exit codes: 0 done (or nothing to do), 2 usage error, a file it refuses to
+modify, or a file it could not write (for example inside Claude Code's
+sandbox; the message prints the exact command to run in a terminal, and no
+partial file or backup is left). No network calls and no subprocesses.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+
+from secret_guard import EXIT_OK, EXIT_USAGE  # noqa: E402
+from secret_guard import catalogue as cat  # noqa: E402
+from secret_guard.merge import (  # noqa: E402
+    MergeRefused,
+    conflicts,
+    dump_settings,
+    merge_gitignore,
+    merge_settings,
+    render_gitignore_preview,
+    render_settings_preview,
+)
+from secret_guard.safefs import UnsafePath, WriteFailed, check_writable_path, link_problem, read_text, write_atomic  # noqa: E402
+from secret_guard.settings_io import (  # noqa: E402
+    SettingsError,
+    config_dir_from_env,
+    load_json_object,
+    parse_settings_text,
+    user_settings_path,
+)
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[3]
+
+NOTES_COMMON = [
+    f"Shell profile line (not written; add it yourself, e.g. to ~/.zshrc): {cat.SCRUB_PROFILE_LINE}",
+    "The scrub keeps GITHUB_TOKEN and GH_TOKEN; list them with --env-var to hide them from sandboxed commands.",
+]
+
+
+BACKUP_NOTE = (
+    "The backup holds a copy of the previous file, including any env values in it. The `*.bak-*` line that "
+    "--target project adds to .gitignore keeps it out of git; delete it once you no longer need it."
+)
+
+
+class Plan:
+    """One file's proposed change. Holds the parsed content but never prints it."""
+
+    def __init__(
+        self,
+        path: Path,
+        root: Path,
+        label: str,
+        exists: bool,
+        new: str,
+        changes: list,
+        preview: str,
+        verify,
+        warnings=None,
+    ):
+        self.path = path
+        self.root = root
+        self.label = label
+        self.exists = exists
+        self.new = new
+        self.changes = changes
+        self.warnings = warnings or []
+        self._preview = preview
+        self.verify = verify
+        self.backup = ""
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.changes)
+
+    def preview(self) -> str:
+        return self._preview if self.changed else ""
+
+    def to_dict(self) -> dict:
+        return {
+            "path": str(self.path),
+            "exists": self.exists,
+            "changed": self.changed,
+            "changes": self.changes,
+            "warnings": [w["message"] for w in self.warnings],
+            "preview": self.preview(),
+            "backup": self.backup,
+        }
+
+
+def _refuse_links(path: Path, write_root: Path) -> None:
+    problem = link_problem(path, write_root)
+    if problem:
+        raise UnsafePath(path, problem)
+
+
+def plan_settings(path: Path, label: str, additions: dict, write_root: Path) -> Plan:
+    _refuse_links(path, write_root)
+    exists = os.path.lexists(str(path))
+    if exists:
+        if not path.is_file():
+            raise MergeRefused(f"{path} exists but is not a regular file")
+        existing = load_json_object(path, base=path.parent)
+        old_text = read_text(path, path.parent, strict=True)
+    else:
+        existing = {"$schema": cat.SCHEMA_URL}
+        old_text = ""
+    merged, changes = merge_settings(existing, additions)
+    warnings = conflicts(existing, additions)
+    new = dump_settings(merged, old_text) if changes else old_text
+    preview = render_settings_preview(label, exists, existing if exists else {}, changes, [])
+
+    def verify(text: str) -> bool:
+        return parse_settings_text(text, path) == merged
+
+    return Plan(path, write_root, label, exists, new, changes, preview, verify, warnings)
+
+
+def _tilde(path: Path, home: Path) -> str:
+    try:
+        return "~/" + path.relative_to(home).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def plan_gitignore(project: Path) -> Plan:
+    path = project / ".gitignore"
+    _refuse_links(path, project)
+    exists = os.path.lexists(str(path))
+    if exists and not path.is_file():
+        raise MergeRefused(f"{path} exists but is not a regular file")
+    old = read_text(path, project, strict=True) if exists else ""
+    new, added = merge_gitignore(old, cat.GITIGNORE_ENTRIES)
+    changes = [{"op": "add", "path": ".gitignore", "value": a} for a in added]
+    preview = render_gitignore_preview(".gitignore", exists, old, added)
+    return Plan(path, project, ".gitignore", exists, new, changes, preview, lambda text: text == new)
+
+
+def managed_output(env_vars, domains, ref) -> dict:
+    data = cat.managed_settings(ref=ref or cat.REF_PLACEHOLDER, env_vars=env_vars, domains=domains)
+    notes = [
+        "Print-only: deploy this as managed-settings.json (macOS: /Library/Application Support/ClaudeCode/, "
+        "Linux/WSL: /etc/claude-code/, Windows: C:\\Program Files\\ClaudeCode\\), through MDM, or paste it into "
+        "claude.ai Organization settings > Claude Code > Managed settings. setup never writes system paths.",
+        "templates/README.md cites the documentation page for every key.",
+    ]
+    if not ref:
+        notes.append(
+            f"Replace {cat.REF_PLACEHOLDER} with the full 40-character lowercase commit SHA you reviewed "
+            "(needs Claude Code "
+            "v2.1.324+), or pass --ref."
+        )
+    if not (data["sandbox"].get("network") or {}).get("allowedDomains"):
+        notes.append(
+            "Add your organisation's hosts with --allow-domain; without an allowlist each new host is "
+            "decided by the permission mode."
+        )
+    if any(e.get("mode") == "mask" for e in env_vars):
+        notes.append(
+            "mask entries add sandbox.network.tlsTerminate {} (experimental); server-managed delivery of "
+            "mask or tlsTerminate shows users an approval dialog."
+        )
+    notes.append(
+        "Deploy this file as printed. pluginConfigs for cc-plugin-sec-default@builtin sets allowManagedModsOnly, "
+        "which stops user-installed mods from overriding the hooks' denials (docs: plugins/mods/admin)."
+    )
+    notes.append(
+        "Optional and not included: allowManagedHooksOnly switches off every user, project and other plugin "
+        "hook (secret-guard keeps running because it is force-enabled here); "
+        "permissions.disableBypassPermissionsMode removes bypass mode for everyone. Add them only on purpose."
+    )
+    return {"managed_settings": data, "notes": notes}
+
+
+def rerun_command(args, project: Path) -> str:
+    """The exact command, with absolute paths, for the user to run outside Claude Code."""
+    import shlex
+
+    argv = ["python3", str(Path(__file__).resolve()), str(Path(project).resolve()), "--target", args.target]
+    for spec in args.env_var:
+        argv += ["--env-var", spec]
+    for domain in args.allow_domain:
+        argv += ["--allow-domain", domain]
+    if args.home:
+        argv += ["--home", str(Path(args.home).expanduser().resolve())]
+    argv.append("--apply")
+    return " ".join(shlex.quote(a) for a in argv)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("project", nargs="?", default=".", help="the project directory (default: .)")
+    parser.add_argument("--target", required=True, choices=("user", "project", "managed"))
+    parser.add_argument(
+        "--env-var",
+        action="append",
+        default=[],
+        metavar="NAME[:deny|mask[:host,host]]",
+        help="a variable to protect in the sandbox (user and managed targets); default mode deny",
+    )
+    parser.add_argument(
+        "--allow-domain",
+        action="append",
+        default=[],
+        metavar="DOMAIN",
+        help="a host sandboxed commands may reach (user and managed targets)",
+    )
+    parser.add_argument("--ref", help="managed target: the 40-character commit SHA to pin the marketplace to")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="show what would be added and write nothing (the default)")
+    mode.add_argument("--apply", action="store_true", help="write the changes, after a timestamped backup")
+    parser.add_argument("--json", action="store_true", help="print the machine-readable result")
+    parser.add_argument(
+        "--home",
+        help="home directory for user settings (default: your home, or "
+        "$CLAUDE_CONFIG_DIR when set and --home is not given)",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        env_vars = [cat.parse_env_var_spec(s) for s in args.env_var]
+        domains = [cat.check_domain(d) for d in args.allow_domain]
+    except cat.SpecError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return EXIT_USAGE
+    if args.ref and not re.match(r"^[0-9a-f]{40}$", args.ref):
+        sys.stderr.write("error: --ref must be a full 40-character lowercase commit SHA\n")
+        return EXIT_USAGE
+    if args.target == "project" and (env_vars or domains):
+        sys.stderr.write(
+            "error: --env-var and --allow-domain belong in user or managed settings "
+            "(mask entries are ignored in project settings); use --target user\n"
+        )
+        return EXIT_USAGE
+    if args.ref and args.target != "managed":
+        sys.stderr.write("error: --ref applies to --target managed only\n")
+        return EXIT_USAGE
+
+    if args.target == "managed":
+        out = managed_output(env_vars, domains, args.ref)
+        if args.json:
+            payload = {
+                "target": "managed",
+                "mode": "print-only",
+                "files": [],
+                "notes": out["notes"],
+                "managed_settings": out["managed_settings"],
+            }
+            sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        else:
+            sys.stdout.write(cat.dump(out["managed_settings"]))
+            sys.stderr.write("\n".join("note: " + n for n in out["notes"]) + "\n")
+        return EXIT_OK
+
+    project = Path(args.project).expanduser()
+    home = Path(args.home).expanduser() if args.home else Path.home()
+    notes = list(NOTES_COMMON)
+    try:
+        if args.target == "project":
+            if not project.is_dir():
+                sys.stderr.write(f"error: {project} is not a directory\n")
+                return EXIT_USAGE
+            project = project.resolve()
+            plans = [
+                plan_settings(
+                    project / ".claude" / "settings.json", ".claude/settings.json", cat.project_additions(), project
+                ),
+                plan_gitignore(project),
+            ]
+            notes.append(
+                "Teams: also commit templates/team-repo-snippet.json's keys, then each clone runs: "
+                + cat.INSTALL_COMMAND
+            )
+            notes.append("Sandbox and mask entries belong in each person's user settings: run --target user.")
+        else:
+            if args.home and not home.is_dir():
+                sys.stderr.write(f"error: --home {home} is not a directory\n")
+                return EXIT_USAGE
+            home = home.resolve()
+            config_dir = config_dir_from_env(args.home)
+            path = user_settings_path(home, config_dir)
+            if config_dir:
+                path = Path(os.path.realpath(str(path.parent))) / path.name
+            write_root = home if not config_dir else path.parent.parent
+            plans = [plan_settings(path, _tilde(path, home), cat.user_additions(env_vars, domains), write_root)]
+            if any(e.get("mode") == "mask" for e in env_vars):
+                notes.append(
+                    "mask needs sandbox.network.tlsTerminate, which is experimental; injectHosts were "
+                    "added to network.allowedDomains so the real value can reach them."
+                )
+            notes.append(
+                "Commands inside the sandbox lose access to the denied stores (~/.aws, ~/.kube, ~/.npmrc, "
+                "~/.docker/config.json...): log in through a mask entry or run that tool outside Claude."
+            )
+    except UnsafePath as exc:
+        sys.stderr.write(f"error: {exc.path}: {exc.reason}.\nNothing was read from it and nothing was written.\n")
+        return EXIT_USAGE
+    except (SettingsError, MergeRefused) as exc:
+        sys.stderr.write(f"error: {exc}\nNothing was written.\n")
+        return EXIT_USAGE
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"error: {exc}\nNothing was written.\n")
+        return EXIT_USAGE
+
+    applied = bool(args.apply)
+    if applied:
+        changed = [p for p in plans if p.changed]
+        written = []
+        try:
+            problems = [why for why in (check_writable_path(p.path, p.root) for p in changed) if why]
+            if problems:
+                raise WriteFailed("; ".join(problems))
+            for plan in changed:
+                plan.backup = write_atomic(plan.path, plan.new, plan.root, verify=plan.verify)
+                written.append(plan)
+        except (WriteFailed, UnsafePath) as exc:
+            done = (
+                "Already written before the failure: {}.".format(", ".join(str(p.path) for p in written))
+                if written
+                else "Nothing was written."
+            )
+            if isinstance(exc, UnsafePath) or "symlink" in str(exc):
+                sys.stderr.write(f"error: {exc}\n{done} No partial file or backup was left.\n")
+            else:
+                sys.stderr.write(
+                    f"error: the file could not be written: {exc}\n{done} No partial file or backup was left.\n"
+                    "If Claude Code's sandbox blocked the write, run the same command yourself in a terminal:\n"
+                    f"  {rerun_command(args, project)}\n"
+                )
+            return EXIT_USAGE
+        if any(p.backup for p in plans):
+            notes.append(BACKUP_NOTE)
+
+    if args.json:
+        payload = {
+            "target": args.target,
+            "mode": "apply" if applied else "dry-run",
+            "files": [p.to_dict() for p in plans],
+            "notes": notes,
+        }
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        return EXIT_OK
+
+    changed = [p for p in plans if p.changed]
+    for plan in plans:
+        if plan.changed:
+            sys.stdout.write(plan.preview())
+    for plan in plans:
+        for warning in plan.warnings:
+            print(f"warning: {plan.label}: {warning['message']}")
+    if not changed:
+        print(
+            "Nothing to add: {} already hold{} every rule.".format(
+                " and ".join(p.label for p in plans), "" if len(plans) > 1 else "s"
+            )
+        )
+    elif applied:
+        for plan in changed:
+            print("wrote {}{}".format(plan.path, f" (backup: {plan.backup})" if plan.backup else " (new file)"))
+    else:
+        print(
+            "Dry run: nothing written. Lines starting with + are what --apply would add; existing values are "
+            "never shown. Re-run with --apply to write {}.".format(", ".join(p.label for p in changed))
+        )
+    for note in notes:
+        print("note: " + note)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

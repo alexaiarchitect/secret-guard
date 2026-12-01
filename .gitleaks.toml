@@ -1,0 +1,39 @@
+# gitleaks config for a Claude Code plugin repo (stamped from plugin-ci).
+# Starts from gitleaks' built-in rules and adds narrowly scoped exceptions.
+# Every exception must name the paths it covers; never allowlist a whole rule.
+# Changes to this file should be reviewed like code (CODEOWNERS).
+
+title = "plugin repo gitleaks config"
+
+[extend]
+useDefault = true
+
+# Example: fake credentials used by tests. Keep the path regex as tight as
+# possible and say why. Uncomment and adapt.
+#
+# [[allowlists]]
+# description = "Fake secrets in hook test fixtures (not real credentials)"
+# paths = [
+#   '''^tests/fixtures/fake-secrets/''',
+#   '''^tests/hook_cases/must_block\.tsv$''',
+# ]
+#
+# Example: one rule, one file.
+#
+# [[allowlists]]
+# description = "Documented example AWS key in the guide skill"
+# targetRules = ["aws-access-token"]
+# paths = ['''^skills/guide/SKILL\.md$''']
+
+# Demo project fixtures: the env files are copies of the public secrets-demo
+# project and hold only fake values (marked DEMO_ONLY / a made-up database URL).
+[[allowlists]]
+description = "Fake values in the copied demo env fixtures"
+paths = ['''^tests/fixtures/projects/(unguarded|hardened)/dot-env\.fixture$''']
+
+# One known-gap row quotes a Python snippet with a placeholder password to
+# show that a generic password has no shape the hooks can match. Path-only,
+# because the rule that flags it exists in Betterleaks but not in gitleaks.
+[[allowlists]]
+description = "Placeholder password inside a hook case-table row"
+paths = ['''^tests/hook_cases/known_gaps\.tsv$''']

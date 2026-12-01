@@ -1,0 +1,785 @@
+"""Setup: dry-run writes nothing, apply backs up and makes the audit pass, a second
+run is a no-op, the merge is add-only for any input, scope rules hold, unusable
+files are refused, and the templates match the catalogue."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures" / "projects"))
+import sg_testkit as kit  # noqa: E402
+
+sys.path.insert(0, str(kit.ROOT / "lib"))
+from secret_guard import catalogue as cat  # noqa: E402
+from secret_guard.merge import MergeRefused, merge_gitignore, merge_settings  # noqa: E402
+
+PROJECT_PERMISSION_IDS = {
+    "SG001",
+    "SG002",
+    "SG003",
+    "SG004",
+    "SG005",
+    "SG006",
+    "SG007",
+    "SG008",
+    "SG009",
+    "SG010",
+    "SG012",
+    "SG501",
+    "SG502",
+}
+
+
+@pytest.fixture
+def dirs(tmp_path):
+    home = tmp_path / "home"
+    managed = tmp_path / "managed"
+    home.mkdir()
+    managed.mkdir()
+    return tmp_path, home, managed
+
+
+def setup_json(project, *args):
+    proc = kit.setup(project, *args, "--json")
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+# -- dry run, apply, idempotence -----------------------------------------------------
+
+
+def test_dry_run_writes_nothing(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("hardened", tmp)
+    before = kit.snapshot(tmp)
+    proc = kit.setup(project, "--target", "project")
+    assert proc.returncode == 0
+    assert "+   Read(./**/.env)" in proc.stdout
+    assert "Dry run: nothing written" in proc.stdout
+    proc = kit.setup(project, "--target", "user", "--home", home, "--env-var", "DEMO_GITHUB_TOKEN:mask:api.github.com")
+    assert proc.returncode == 0 and "~/.claude/settings.json (new file)" in proc.stdout
+    assert kit.snapshot(tmp) == before
+
+
+def test_apply_backs_up_and_the_audit_project_checks_then_pass(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("hardened", tmp)
+    original = (project / ".claude" / "settings.json").read_bytes()
+    payload = setup_json(project, "--target", "project", "--apply")
+    settings = next(f for f in payload["files"] if f["path"].endswith("settings.json"))
+    assert settings["changed"] and settings["backup"]
+    assert Path(settings["backup"]).read_bytes() == original
+    gitignore = next(f for f in payload["files"] if f["path"].endswith(".gitignore"))
+    assert gitignore["changed"] and gitignore["backup"] == "" and not gitignore["exists"]
+    audit = json.loads(kit.audit(project, home, managed, "--json").stdout)
+    remaining = {f["id"] for f in audit["findings"]} & PROJECT_PERMISSION_IDS
+    assert remaining == set()
+    # every rule the demo already had is still there, in its original order
+    old_rules = json.loads(original)["permissions"]["deny"]
+    new_rules = json.loads((project / ".claude" / "settings.json").read_text())["permissions"]["deny"]
+    assert new_rules[: len(old_rules)] == old_rules
+    assert json.loads((project / ".claude" / "settings.json").read_text())["hooks"] == json.loads(original)["hooks"]
+
+
+def test_second_run_is_a_no_op(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    for target_args in (
+        ("--target", "project"),
+        ("--target", "user", "--home", str(home), "--env-var", "NPM_TOKEN:mask:registry.npmjs.org"),
+    ):
+        setup_json(project, *target_args, "--apply")
+        before = kit.snapshot(tmp)
+        payload = setup_json(project, *target_args, "--apply")
+        assert all(not f["changed"] and f["preview"] == "" and f["backup"] == "" for f in payload["files"])
+        assert kit.snapshot(tmp) == before
+        proc = kit.setup(project, *target_args)
+        assert "Nothing to add" in proc.stdout and "---" not in proc.stdout
+
+
+def test_user_target_writes_home_settings_with_mask_prerequisite(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("unguarded", tmp)
+    setup_json(
+        project,
+        "--target",
+        "user",
+        "--home",
+        home,
+        "--env-var",
+        "DEMO_GITHUB_TOKEN:mask:api.github.com",
+        "--env-var",
+        "DEMO_AWS_SECRET_ACCESS_KEY",
+        "--allow-domain",
+        "registry.npmjs.org",
+        "--apply",
+    )
+    data = json.loads((home / ".claude" / "settings.json").read_text())
+    assert data["sandbox"]["network"]["tlsTerminate"] == {}
+    assert data["sandbox"]["network"]["allowedDomains"] == ["registry.npmjs.org", "api.github.com"]
+    assert {"name": "DEMO_AWS_SECRET_ACCESS_KEY", "mode": "deny"} in data["sandbox"]["credentials"]["envVars"]
+    audit = json.loads(kit.audit(project, home, managed, "--json").stdout)
+    found = {f["id"] for f in audit["findings"]}
+    assert {"SG201", "SG202", "SG203", "SG204", "SG205", "SG206", "SG208", "SG005", "SG006"}.isdisjoint(found)
+
+
+def test_no_tls_terminate_without_a_mask_entry(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    setup_json(project, "--target", "user", "--home", home, "--env-var", "NPM_TOKEN", "--apply")
+    data = json.loads((home / ".claude" / "settings.json").read_text())
+    assert "tlsTerminate" not in json.dumps(data)
+
+
+def test_symlinked_user_settings_are_refused(dirs):
+    tmp, home, _ = dirs
+    real = tmp / "dotfiles" / "settings.json"
+    real.parent.mkdir()
+    real.write_text('{"model": "opus"}\n')
+    (home / ".claude").mkdir()
+    os.symlink(str(real), str(home / ".claude" / "settings.json"))
+    before = kit.snapshot(tmp)
+    for mode in ((), ("--apply",)):
+        proc = kit.setup(tmp, "--target", "user", "--home", home, *mode)
+        assert proc.returncode == 2 and "symlink" in proc.stderr, proc.stderr
+        assert "Traceback" not in proc.stderr
+    assert kit.snapshot(tmp) == before
+
+
+# -- refusals ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{\n  // a comment\n  "model": "opus"\n}\n',
+        "{not json",
+        "[1, 2]\n",
+        '{"permissions": ["Read(./.env)"]}\n',
+        '{"permissions": {"deny": "Read(./.env)"}}\n',
+    ],
+)
+def test_unusable_settings_are_refused_and_untouched(dirs, content):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / ".claude").mkdir()
+    path = project / ".claude" / "settings.json"
+    path.write_text(content)
+    before = kit.snapshot(tmp)
+    proc = kit.setup(project, "--target", "project", "--apply")
+    assert proc.returncode == 2
+    assert "Nothing was written" in proc.stderr
+    assert kit.snapshot(tmp) == before
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--target", "project", "--env-var", "NPM_TOKEN"),
+        ("--target", "project", "--allow-domain", "example.com"),
+        ("--target", "user", "--env-var", "1BAD"),
+        ("--target", "user", "--env-var", "TOKEN:hide"),
+        ("--target", "user", "--env-var", "TOKEN:deny:api.github.com"),
+        ("--target", "user", "--allow-domain", "not a domain"),
+        ("--target", "managed", "--ref", "main"),
+        ("--target", "user", "--ref", "a" * 40),
+        (
+            "--target",
+            "elsewhere",
+        ),
+    ],
+)
+def test_usage_errors_exit_two(dirs, args):
+    tmp, home, _ = dirs
+    before = kit.snapshot(tmp)
+    proc = kit.setup(tmp, *args, "--home", home)
+    assert proc.returncode == 2
+    assert kit.snapshot(tmp) == before
+
+
+# -- scope rules --------------------------------------------------------------------------
+
+
+def test_project_target_never_emits_trusted_scope_keys(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    payload = setup_json(project, "--target", "project", "--apply")
+    text = (project / ".claude" / "settings.json").read_text()
+    for key in ("mask", "tlsTerminate", "pluginConfigs", "sandbox", '"allow"'):
+        assert key not in text
+    assert all(key not in json.dumps(payload["files"]) for key in ("tlsTerminate", "pluginConfigs"))
+
+
+def _bare_slash(rule: str) -> bool:
+    inner = rule[rule.find("(") + 1 :] if "(" in rule else ""
+    return inner.startswith("/") and not inner.startswith("//")
+
+
+def test_user_target_never_emits_a_bare_slash_rule(dirs):
+    rng = random.Random(7)
+    for _ in range(50):
+        specs = [f"VAR_{i}:" + rng.choice(["deny", "mask", "mask:api.example.com"]) for i in range(rng.randint(0, 3))]
+        additions = cat.user_additions([cat.parse_env_var_spec(s) for s in specs], ["example.org"])
+        rules = additions["permissions"]["deny"]
+        assert rules and not any(_bare_slash(r) for r in rules)
+        for entry in additions["sandbox"]["credentials"]["files"]:
+            assert entry["path"].startswith("~/")
+
+
+def test_managed_target_prints_and_never_writes(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    before = kit.snapshot(tmp)
+    proc = kit.setup(project, "--target", "managed", "--apply", "--allow-domain", "api.github.com")
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert kit.snapshot(tmp) == before
+    assert data["enabledPlugins"] == {"secret-guard@alexaiarchitect-secret-guard": True}
+    source = data["extraKnownMarketplaces"]["alexaiarchitect-secret-guard"]["source"]
+    assert source == {"source": "github", "repo": "alexaiarchitect/secret-guard", "ref": cat.REF_PLACEHOLDER}
+    assert data["pluginConfigs"]["cc-plugin-sec-default@builtin"]["options"]["allowManagedModsOnly"] is True
+    assert data["sandbox"]["network"]["allowedDomains"] == ["api.github.com"]
+    assert "Print-only" in proc.stderr
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    payload = setup_json(project, "--target", "managed", "--ref", sha)
+    assert payload["managed_settings"]["extraKnownMarketplaces"]["alexaiarchitect-secret-guard"]["source"]["ref"] == sha
+    assert payload["files"] == []
+
+
+def test_plugin_option_names_match_the_manifest():
+    manifest = json.loads((kit.ROOT / ".claude-plugin" / "plugin.json").read_text())
+    assert set(cat.PLUGIN_OPTIONS_EXAMPLE) <= set(manifest["userConfig"])
+    for name, value in cat.PLUGIN_OPTIONS_EXAMPLE.items():
+        spec = manifest["userConfig"][name]
+        if "options" in spec:
+            assert value in spec["options"]
+
+
+def test_templates_are_in_sync_with_the_catalogue():
+    for name, text in cat.render_templates().items():
+        path = kit.ROOT / "templates" / name
+        assert path.is_file(), name
+        assert path.read_text(encoding="utf-8") == text, (
+            f"{name} is stale: run python3 lib/secret_guard/catalogue.py --write-templates"
+        )
+
+
+def test_templates_readme_names_every_template():
+    text = (kit.ROOT / "templates" / "README.md").read_text(encoding="utf-8")
+    for name in cat.render_templates():
+        assert name in text
+
+
+# -- .gitignore ----------------------------------------------------------------------------
+
+
+def test_gitignore_merge_respects_existing_coverage():
+    text = "node_modules/\n.env*\n*.pem\n"
+    new, added = merge_gitignore(text, cat.GITIGNORE_ENTRIES)
+    assert ".env" not in added and ".env.*" not in added and "*.pem" not in added
+    assert new.startswith(text) and "*.key" in added
+    assert merge_gitignore(new, cat.GITIGNORE_ENTRIES) == (new, [])
+
+
+# -- the add-only property -------------------------------------------------------------------
+
+RULE_POOL = (
+    cat.PROJECT_DENY
+    + cat.ASK
+    + [
+        "Bash(rm *)",
+        "Read(./notes/**)",
+        "Edit(/src/**)",
+        "WebFetch(domain:example.com)",
+        "Bash(npm run *)",
+        "Read(~/.aws/**)",
+        "Bash(env *)",
+        "mcp__github__*",
+        "Read(//etc/**)",
+        "Bash(git commit *)",
+    ]
+)
+UNKNOWN_VALUES = [None, 0, 1.5, "x", True, False, [], {}, {"deep": {"er": [1, {"x": None}]}}, ["a", 2]]
+TRI = ["absent", True, False, "yes", None, 0]
+
+
+def _rand_list(rng, pool):
+    return rng.sample(pool, rng.randint(0, min(len(pool), 8)))
+
+
+def random_settings(rng: random.Random) -> dict:
+    data = {}
+    keys = ["model", "x-custom", "hooks", "permissions", "sandbox", "env", "enabledPlugins", "$schema", "zeta"]
+    rng.shuffle(keys)
+    for key in keys:
+        if rng.random() < 0.4:
+            continue
+        if key == "permissions":
+            perms = {}
+            for kind in rng.sample(
+                ["allow", "deny", "ask", "defaultMode", "additionalDirectories", "x-unknown"], rng.randint(0, 6)
+            ):
+                if kind in ("allow", "deny", "ask"):
+                    perms[kind] = _rand_list(rng, RULE_POOL)
+                else:
+                    perms[kind] = rng.choice(UNKNOWN_VALUES)
+            data[key] = perms
+        elif key == "sandbox":
+            sandbox = {}
+            for flag in ("enabled", "failIfUnavailable", "allowUnsandboxedCommands", "autoAllowBashIfSandboxed"):
+                value = rng.choice(TRI)
+                if value != "absent":
+                    sandbox[flag] = value
+            if rng.random() < 0.5:
+                sandbox["network"] = {"allowedDomains": _rand_list(rng, ["github.com", "pypi.org", "example.com"])}
+                if rng.random() < 0.3:
+                    sandbox["network"]["x-proxy"] = {"port": 1}
+            if rng.random() < 0.5:
+                files = [
+                    {"path": p, "mode": rng.choice(["deny", "mask"])}
+                    for p in _rand_list(rng, [e["path"] for e in cat.SANDBOX_CREDENTIAL_FILES] + ["~/.pgpass"])
+                ]
+                env_vars = [
+                    {"name": n, "mode": rng.choice(["deny", "mask"])}
+                    for n in _rand_list(rng, ["GITHUB_TOKEN", "NPM_TOKEN", "API_KEY"])
+                ]
+                sandbox["credentials"] = {"files": files, "envVars": env_vars, "x-extra": rng.choice(UNKNOWN_VALUES)}
+            data[key] = sandbox
+        else:
+            data[key] = copy.deepcopy(rng.choice(UNKNOWN_VALUES))
+    return data
+
+
+def random_env_specs(rng):
+    specs = []
+    for name in rng.sample(["GITHUB_TOKEN", "NPM_TOKEN", "API_KEY", "OTHER"], rng.randint(0, 3)):
+        specs.append(cat.parse_env_var_spec(name + rng.choice(["", ":deny", ":mask", ":mask:api.github.com"])))
+    return specs
+
+
+def assert_add_only(before: dict, after: dict) -> None:
+    # unknown and known keys keep their values' presence and their order
+    assert list(after)[: len(before)] == list(before)
+    for key, value in before.items():
+        if key in ("permissions", "sandbox"):
+            continue
+        if isinstance(value, dict):
+            assert {k: after[key][k] for k in value} == value, f"an existing {key} entry changed"
+        else:
+            assert after[key] == value
+    bperms = before.get("permissions") or {}
+    aperms = after.get("permissions") or {}
+    for kind in ("deny", "ask"):
+        old = bperms.get(kind) or []
+        new = aperms.get(kind) or []
+        assert new[: len(old)] == old, f"an existing {kind} rule moved or vanished"
+    assert aperms.get("allow") == bperms.get("allow"), "allow rules must never change"
+    for key, value in bperms.items():
+        if key not in ("deny", "ask"):
+            assert aperms[key] == value
+    bsand = before.get("sandbox") or {}
+    asand = after.get("sandbox") or {}
+    for flag, strict in cat.SANDBOX_STRICT_BOOLEANS:
+        if bsand.get(flag) is strict:
+            assert asand.get(flag) is strict, f"sandbox.{flag} was weakened"
+        if flag in bsand and not isinstance(bsand[flag], bool):
+            assert asand[flag] == bsand[flag], "a non-boolean value was rewritten"
+    for key, value in bsand.items():
+        if key not in ("enabled", "failIfUnavailable", "allowUnsandboxedCommands", "network", "credentials"):
+            assert asand[key] == value
+    for sub in ("network", "credentials"):
+        for key, value in (bsand.get(sub) or {}).items():
+            if isinstance(value, list):
+                assert asand[sub][key][: len(value)] == value
+            else:
+                assert asand[sub][key] == value
+
+
+def test_add_only_property_over_random_settings():
+    rng = random.Random(20261130)
+    refused = 0
+    for _ in range(400):
+        before = random_settings(rng)
+        frozen = copy.deepcopy(before)
+        additions = rng.choice(
+            [
+                cat.project_additions(),
+                cat.user_additions(random_env_specs(rng), _rand_list(rng, ["api.github.com", "pypi.org"])),
+                cat.managed_settings(),
+            ]
+        )
+        try:
+            after, changes = merge_settings(before, additions)
+        except MergeRefused:
+            refused += 1
+            continue
+        assert before == frozen, "the input object was mutated"
+        assert_add_only(before, after)
+        again, more = merge_settings(after, additions)
+        assert more == [] and again == after, "a second merge must change nothing"
+    assert refused < 400
+
+
+def test_add_only_property_through_the_script(dirs):
+    tmp, home, _ = dirs
+    rng = random.Random(99)
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    path = project / ".claude" / "settings.json"
+    for _ in range(25):
+        before = random_settings(rng)
+        path.write_text(json.dumps(before, indent=2))
+        proc = kit.setup(project, "--target", "project", "--apply")
+        if proc.returncode == 2:
+            assert json.loads(path.read_text()) == before
+            continue
+        assert proc.returncode == 0, proc.stderr
+        assert_add_only(before, json.loads(path.read_text()))
+
+
+# -- write failures (e.g. inside Claude Code's sandbox) ------------------------------------
+
+needs_permissions = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores directory permissions"
+)
+
+
+@needs_permissions
+@pytest.mark.parametrize("existing", [True, False])
+def test_read_only_directory_fails_cleanly(dirs, existing):
+    tmp, home, _ = dirs
+    project = kit.materialise("hardened" if existing else "unguarded", tmp)
+    locked = project / ".claude" if existing else project
+    before = kit.snapshot(tmp)
+    os.chmod(str(locked), 0o555)
+    try:
+        proc = kit.setup(project, "--target", "project", "--apply")
+    finally:
+        os.chmod(str(locked), 0o755)
+    assert proc.returncode == 2
+    assert "could not be written" in proc.stderr
+    assert "run the same command yourself in a terminal" in proc.stderr
+    command = proc.stderr.strip().splitlines()[-1].strip()
+    assert command.startswith("python3 ") and command.endswith("--target project --apply")
+    assert str(project.resolve()) in command and str(kit.SETUP) in command
+    assert kit.snapshot(tmp) == before, "no partial file, no backup, no new .gitignore"
+
+
+@needs_permissions
+def test_read_only_home_prints_the_user_command(dirs):
+    tmp, home, _ = dirs
+    os.chmod(str(home), 0o555)
+    try:
+        proc = kit.setup(
+            tmp, "--target", "user", "--home", home, "--env-var", "NPM_TOKEN:mask:registry.npmjs.org", "--apply"
+        )
+    finally:
+        os.chmod(str(home), 0o755)
+    assert proc.returncode == 2
+    assert "--env-var NPM_TOKEN:mask:registry.npmjs.org" in proc.stderr and "--home" in proc.stderr
+    assert list(home.iterdir()) == []
+
+
+def test_a_failed_replace_leaves_no_backup_or_temp_file(tmp_path, monkeypatch):
+    from secret_guard import safefs
+
+    target = tmp_path / "settings.json"
+    target.write_text('{"model": "opus"}\n')
+
+    def broken_replace(src, dst):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(safefs.os, "replace", broken_replace)
+    with pytest.raises(safefs.WriteFailed):
+        safefs.write_atomic(target, "{}\n", tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json"]
+    assert target.read_text() == '{"model": "opus"}\n'
+
+
+def test_a_failed_write_removes_directories_it_created(tmp_path, monkeypatch):
+    from secret_guard import safefs
+
+    target = tmp_path / "new" / ".claude" / "settings.json"
+    monkeypatch.setattr(safefs.os, "replace", lambda s, d: (_ for _ in ()).throw(OSError(5, "I/O error")))
+    with pytest.raises(safefs.WriteFailed):
+        safefs.write_atomic(target, "{}\n", tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+# -- F3: setup never prints, reads through or writes through what it should not ----------------
+
+
+def marker(tag: str) -> str:
+    """A fake value, assembled at run time, that must never appear in any output."""
+    return "MRK" + tag + "Q" + "z7" * 6
+
+
+def all_output(proc) -> str:
+    return proc.stdout + proc.stderr
+
+
+def _modes(project, *target):
+    yield kit.setup(project, *target)
+    yield kit.setup(project, *target, "--json")
+    yield kit.setup(project, *target, "--apply")
+    yield kit.setup(project, *target, "--json")
+
+
+def test_one_line_settings_value_is_never_printed(dirs):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / ".claude").mkdir()
+    secret = marker("oneline")
+    path = project / ".claude" / "settings.json"
+    path.write_text(json.dumps({"env": {"NPM_TOKEN": secret}, "permissions": {"allow": ["Bash(ls)"]}}))
+    for proc in _modes(project, "--target", "project"):
+        assert proc.returncode == 0, proc.stderr
+        assert secret not in all_output(proc) and secret[:8] not in all_output(proc)
+    data = json.loads(path.read_text())
+    assert data["env"]["NPM_TOKEN"] == secret and data["permissions"]["allow"] == ["Bash(ls)"]
+
+
+def test_values_next_to_the_insertion_point_are_never_printed(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / ".claude").mkdir()
+    values = [marker(str(i)) for i in range(6)]
+    settings = {
+        "env": {"A_TOKEN": values[0], "B_KEY": values[1]},
+        "permissions": {"deny": [values[2]], "ask": [values[3]], "allow": [values[4]]},
+        "apiKeyHelper": values[5],
+    }
+    (project / ".claude" / "settings.json").write_text(json.dumps(settings, indent=2))
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps(settings, indent=4))
+    for target in (("--target", "project"), ("--target", "user", "--home", str(home))):
+        for proc in _modes(project, *target):
+            assert proc.returncode == 0, proc.stderr
+            for value in values:
+                assert value not in all_output(proc)
+
+
+def test_gitignore_symlinked_to_env_is_refused(dirs):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    os.symlink(".env", str(project / ".gitignore"))
+    fake = kit.fake_env_values("unguarded")
+    before = kit.snapshot(project)
+    for mode in ((), ("--json",), ("--apply",)):
+        proc = kit.setup(project, "--target", "project", *mode)
+        assert proc.returncode == 2, proc.stdout
+        assert "symlink" in proc.stderr and "Traceback" not in proc.stderr
+        for value in fake:
+            assert value not in all_output(proc) and value[:8] not in all_output(proc)
+    assert kit.snapshot(project) == before, "nothing written into .env, no .env.bak"
+    assert not any(p.name.startswith(".env.bak") for p in project.iterdir())
+
+
+def test_settings_symlinked_to_a_secret_file_is_refused(dirs):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / "secrets").mkdir()
+    values = [marker("pk"), marker("cs")]
+    (project / "secrets" / "sa.json").write_text(json.dumps({"private_key_id": values[0], "client_secret": values[1]}))
+    (project / ".claude").mkdir()
+    os.symlink("../secrets/sa.json", str(project / ".claude" / "settings.json"))
+    before = kit.snapshot(project)
+    for mode in ((), ("--json",), ("--apply",)):
+        proc = kit.setup(project, "--target", "project", *mode)
+        assert proc.returncode == 2
+        for value in values:
+            assert value not in all_output(proc)
+    assert kit.snapshot(project) == before
+
+
+def test_a_symlinked_claude_directory_is_refused(dirs):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    elsewhere = tmp / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(str(elsewhere), str(project / ".claude"))
+    proc = kit.setup(project, "--target", "project", "--apply")
+    assert proc.returncode == 2 and ".claude is a symlink" in proc.stderr
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_symlinked_home_claude_directory_is_refused(dirs):
+    tmp, home, _ = dirs
+    elsewhere = tmp / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(str(elsewhere), str(home / ".claude"))
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--apply")
+    assert proc.returncode == 2 and "symlink" in proc.stderr
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_dangling_link_at_the_backup_path_is_never_written_through(tmp_path, monkeypatch):
+    from secret_guard import safefs
+
+    target = tmp_path / "settings.json"
+    target.write_text('{"model": "opus"}\n')
+    victim = tmp_path / "victim.txt"
+    os.symlink(str(victim), str(tmp_path / "settings.json.bak-STAMP"))
+    monkeypatch.setattr(safefs.time, "strftime", lambda fmt: "STAMP")
+    backup = safefs.write_atomic(target, "{}\n", tmp_path)
+    assert not victim.exists(), "the dangling link was followed"
+    assert backup.endswith("settings.json.bak-STAMP-1")
+    assert Path(backup).read_text() == '{"model": "opus"}\n'
+    assert (tmp_path / "settings.json.bak-STAMP").is_symlink()
+
+
+def test_exclusive_create_refuses_a_planted_link(tmp_path):
+    from secret_guard import safefs
+
+    os.symlink(str(tmp_path / "victim"), str(tmp_path / "planted"))
+    with pytest.raises(OSError):
+        safefs._create_exclusive(tmp_path / "planted", b"x", 0o600)
+    assert not (tmp_path / "victim").exists()
+
+
+def test_apply_writes_exactly_the_faithful_merge(dirs):
+    from secret_guard.merge import dump_settings
+
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / ".claude").mkdir()
+    existing = {"env": {"X_TOKEN": marker("x")}, "permissions": {"deny": ["Bash(rm *)"]}, "zeta": [1, {"a": None}]}
+    text = json.dumps(existing, indent=4) + "\n"
+    (project / ".claude" / "settings.json").write_text(text)
+    merged, _ = merge_settings(existing, cat.project_additions())
+    assert kit.setup(project, "--target", "project", "--apply").returncode == 0
+    assert (project / ".claude" / "settings.json").read_text() == dump_settings(merged, text)
+
+
+@pytest.mark.parametrize("target", ["project", "user"])
+def test_no_existing_value_ever_reaches_setup_output(dirs, target):
+    tmp, home, _ = dirs
+    rng = random.Random(4242 if target == "project" else 2424)
+    counter = [0]
+
+    def mark():
+        counter[0] += 1
+        return marker(str(counter[0]))
+
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir()
+    path = (project if target == "project" else home) / ".claude" / "settings.json"
+    extra = (
+        ("--home", str(home), "--env-var", "GITHUB_TOKEN", "--allow-domain", "example.org") if target == "user" else ()
+    )
+    for _ in range(12):
+        data = marked_settings(rng, mark)
+        path.write_text(json.dumps(data, indent=rng.choice([2, 4])))
+        for mode in ((), ("--json",), ("--apply",), ("--apply", "--json")):
+            proc = kit.setup(project, "--target", target, *extra, *mode)
+            assert proc.returncode in (0, 2), proc.stderr
+            assert "MRK" not in all_output(proc), all_output(proc)
+            assert "Traceback" not in proc.stderr
+
+
+def marked_settings(rng, mark) -> dict:
+    """Random settings where every scalar is a marker string."""
+    data = {}
+    if rng.random() < 0.8:
+        data["permissions"] = {k: [mark() for _ in range(rng.randint(0, 3))] for k in ("allow", "deny", "ask")}
+    if rng.random() < 0.8:
+        data["env"] = {f"VAR_{i}_TOKEN": mark() for i in range(rng.randint(1, 3))}
+    if rng.random() < 0.7:
+        data["sandbox"] = {
+            "enabled": mark(),
+            "network": {"allowedDomains": [mark()]},
+            "credentials": {"envVars": [{"name": "GITHUB_TOKEN", "mode": mark()}], "files": [{"path": mark()}]},
+        }
+    if rng.random() < 0.6:
+        data["mcpServers"] = {"s": {"command": mark(), "headers": {"Authorization": mark()}}}
+    data["apiKeyHelper"] = mark()
+    return data
+
+
+# -- F10: JSON that Claude Code would reject, and verification after writing -------------------
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"cleanupPeriodDays": 1e999, "permissions": {"deny": ["Bash(rm *)"]}}\n',
+        '{"cleanupPeriodDays": NaN}\n',
+        '{"cleanupPeriodDays": -Infinity}\n',
+        '{"env": {"X": "\\ud800"}}\n',
+        '{"model": "a", "model": "b"}\n',
+    ],
+)
+def test_unrepresentable_json_is_refused_cleanly(dirs, content):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / ".claude").mkdir()
+    (project / ".claude" / "settings.json").write_text(content)
+    before = kit.snapshot(tmp)
+    for mode in ((), ("--apply",)):
+        proc = kit.setup(project, "--target", "project", *mode)
+        assert proc.returncode == 2, proc.stdout
+        assert "Traceback" not in proc.stderr and "Nothing was written" in proc.stderr
+    assert kit.snapshot(tmp) == before
+
+
+def test_a_write_that_does_not_read_back_is_rolled_back(tmp_path):
+    from secret_guard import safefs
+
+    target = tmp_path / "settings.json"
+    target.write_text('{"model": "opus"}\n')
+    with pytest.raises(safefs.WriteFailed, match="original was restored"):
+        safefs.write_atomic(target, "{}\n", tmp_path, verify=lambda text: False)
+    assert target.read_text() == '{"model": "opus"}\n'
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json"]
+    new = tmp_path / "new.json"
+    with pytest.raises(safefs.WriteFailed):
+        safefs.write_atomic(new, "{}\n", tmp_path, verify=lambda text: False)
+    assert not new.exists()
+
+
+def test_conflicting_entries_are_left_alone_with_a_warning(dirs):
+    tmp, home, managed = dirs
+    (home / ".claude").mkdir()
+    path = home / ".claude" / "settings.json"
+    existing = {
+        "sandbox": {
+            "enabled": "yes",
+            "failIfUnavailable": 1,
+            "credentials": {"envVars": [{"name": "GITHUB_TOKEN", "mode": "allow"}]},
+        }
+    }
+    path.write_text(json.dumps(existing))
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--env-var", "GITHUB_TOKEN", "--apply")
+    assert proc.returncode == 0, proc.stderr
+    warnings = [line for line in proc.stdout.splitlines() if line.startswith("warning:")]
+    assert any("sandbox.enabled" in w for w in warnings)
+    assert any("sandbox.failIfUnavailable" in w for w in warnings)
+    assert any("GITHUB_TOKEN" in w and "not in effect" in w for w in warnings)
+    data = json.loads(path.read_text())
+    assert data["sandbox"]["enabled"] == "yes" and data["sandbox"]["failIfUnavailable"] == 1
+    assert data["sandbox"]["credentials"]["envVars"][0] == {"name": "GITHUB_TOKEN", "mode": "allow"}
+    project = kit.materialise("hardened", tmp)
+    found = {f["id"] for f in json.loads(kit.audit(project, home, managed, "--json").stdout)["findings"]}
+    assert {"SG209", "SG210"} <= found
+
+
+def test_backups_are_gitignored_and_announced(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("hardened", tmp)
+    proc = kit.setup(project, "--target", "project", "--apply")
+    assert "backup:" in proc.stdout and "*.bak-*" in proc.stdout
+    assert "*.bak-*" in (project / ".gitignore").read_text()
+    payload = json.loads(kit.audit(project, home, managed, "--json").stdout)
+    assert "SG505" in {p["id"] for p in payload["passed"]}
+    (project / ".gitignore").write_text(".env\n")
+    payload = json.loads(kit.audit(project, home, managed, "--json").stdout)
+    finding = next(f for f in payload["findings"] if f["id"] == "SG505")
+    assert finding["existing"] and finding["existing"][0].startswith(".claude/settings.json.bak-")

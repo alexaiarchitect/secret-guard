@@ -1,0 +1,86 @@
+# secret-guard: paths that hold secrets. Data, not code.
+#
+# One POSIX extended regular expression per line; blank lines and lines starting with # are ignored.
+# Keep every line portable to BSD grep -E (macOS) and GNU grep -E: no \d, \b, \s, lookarounds or PCRE.
+# Matching is case-insensitive (macOS and Windows filesystems are).
+#
+# Macros expanded when the hook loads this file:
+#   %B%  a path boundary before the name: start of text or a character that cannot be part of a file name
+#        (/ space quote = @ : ( and so on), so "process.env" or "venv" never match ".env".
+#   %E%  a boundary after the name: end of text or a character that is not a letter, digit or underscore.
+#   %ROOT% the start of a path at the top of the session directory or the home folder (secrets/x, ./secrets/x,
+#        /project/secrets/x, ~/secrets/x), so a source folder that happens to be named secrets is not matched.
+#
+# Prefixes:
+#   !      an allowed exception. Text matching it is set aside before the blocked patterns are tested, so
+#          ".env.example" passes while ".env" and ".env.local" are blocked.
+#   path:  applies only to values that are a path (file tool paths, shell arguments), not to free text
+#          such as interpreter code or a Grep pattern.
+#   force: blocked even if an allowed exception (!) also matches: checked before the exceptions are set aside.
+#
+# Users add patterns with the plugin options extra_blocked_paths and allowed_paths (globs).
+
+# Templates and public material are not secrets: env templates, public keys, certificates named as such
+# (cert.pem, server-cert.pem, fullchain.pem, ca.pem, ca-bundle.pem, *.crt) and keys named public (public.key,
+# public_key.pem). The word must be the last part of the name: ca-key.pem and cert-key.pem stay blocked. A .key file
+# is allowed only when its name says public: ca.key, cert.key and certificate.key are private keys by convention.
+!%B%\.env\.(example|sample|template|dist|defaults|schema|test\.example)%E%
+!%B%\.envrc\.(example|sample|template|dist)%E%
+!%B%[A-Za-z0-9_.-]*\.pub%E%
+!%B%([A-Za-z0-9_.-]*[._-])?(cert|certs|certificate|fullchain|chain|cacert|ca|ca-bundle|ca-certificates|bundle)\.(pem|crt)%E%
+!%B%([A-Za-z0-9_.-]*[._-])?(public|public[_-]key|pubkey)\.(pem|key|crt)%E%
+# anything under a private/ folder is a private key, whatever its name (pki/private/ca.key, private/cert.pem)
+force:(^|/)private/[^/]*\.(pem|key|crt|p12|pfx|der)%E%
+# dotenv files: .env, .env.local, .env.production, .env-prod (the - is a boundary), .envrc
+%B%\.env(\.[A-Za-z0-9_-]+)*%E%
+%B%\.envrc%E%
+# .env_prod, .env_local (the _ is not a boundary)
+%B%\.env_[A-Za-z0-9_.-]+
+# name.env files used by Docker Compose and others (path values only: "process.env" in code is not a file)
+path:%B%[A-Za-z0-9_-]+\.env$
+
+# secret directories and key material
+# a top-level secrets/ or .secrets/ folder of the project or home (not src/secrets/ in source code)
+%ROOT%\.?secrets/
+%B%[A-Za-z0-9_.*?-]*\.pem%E%
+%B%[A-Za-z0-9_.*?-]*\.key%E%
+%B%[A-Za-z0-9_.*?-]*\.(p12|pfx|jks|keystore)%E%
+%B%id_(rsa|dsa|ecdsa|ed25519)(_[A-Za-z0-9_-]+)?%E%
+
+# per-user credential stores
+%B%\.ssh/
+%B%\.aws/
+%B%\.kube/
+%B%\.azure/
+%B%\.config/gcloud/
+%B%\.gnupg/
+%B%\.netrc%E%
+%B%_netrc%E%
+%B%\.npmrc%E%
+%B%\.pypirc%E%
+%B%\.pgpass%E%
+%B%\.git-credentials%E%
+%B%\.docker/config\.json%E%
+%B%\.my\.cnf%E%
+%B%\.htpasswd%E%
+%B%\.vault-token%E%
+%B%\.config/gh/hosts\.yml%E%
+%B%\.config/op/
+%B%\.password-store/
+%B%\.claude/\.credentials\.json%E%
+%B%\.claude\.json%E%
+%B%\.cargo/credentials(\.toml)?%E%
+%B%\.terraform\.d/credentials\.tfrc\.json%E%
+# OAuth client secrets and Google service-account keys
+%B%credentials\.json%E%
+%B%[A-Za-z0-9_.-]*service[_-]account[A-Za-z0-9_.-]*\.json%E%
+
+# infrastructure state and variables
+%B%[A-Za-z0-9_.*?-]*\.tfvars(\.json)?%E%
+%B%[A-Za-z0-9_.*?-]*\.tfstate(\.backup)?%E%
+
+# process environments
+/proc/[^/]+/environ
+
+# secrets mounted by Docker (secrets:) and Kubernetes (service account tokens, mounted Secret volumes)
+^/(var/)?run/secrets/

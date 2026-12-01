@@ -1,0 +1,158 @@
+{
+  "extraKnownMarketplaces": {
+    "alexaiarchitect-secret-guard": {
+      "source": {
+        "source": "github",
+        "repo": "alexaiarchitect/secret-guard",
+        "ref": "REPLACE_WITH_40_CHAR_LOWERCASE_COMMIT_SHA"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "secret-guard@alexaiarchitect-secret-guard": true
+  },
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Read(./**/.env_*)",
+      "Read(./**/.env-*)",
+      "Read(./secrets/**)",
+      "Read(./.secrets/**)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.key)",
+      "Read(./**/.htpasswd)",
+      "Read(~/.aws/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.kube/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.netrc)",
+      "Read(~/.npmrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.cargo/credentials.toml)",
+      "Read(~/.terraform.d/credentials.tfrc.json)",
+      "Read(~/.vault-token)",
+      "Read(~/.pgpass)",
+      "Read(~/.my.cnf)",
+      "Read(~/.config/op/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.password-store/**)",
+      "Read(//run/secrets/**)",
+      "Read(//var/run/secrets/**)",
+      "Bash(env)",
+      "Bash(env -0)",
+      "Bash(env --null)",
+      "Bash(printenv *)",
+      "Bash(export -p)",
+      "Bash(declare -x)",
+      "Bash(declare -p)",
+      "Bash(set)",
+      "Bash(curl *)",
+      "Bash(wget *)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "WebFetch"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "credentials": {
+      "files": [
+        {
+          "path": "~/.aws",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.ssh",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.kube",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.azure",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.config/gcloud",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.netrc",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.npmrc",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.git-credentials",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.docker/config.json",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.config/gh/hosts.yml",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.cargo/credentials.toml",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.terraform.d/credentials.tfrc.json",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.vault-token",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.pgpass",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.my.cnf",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.config/op",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.gnupg",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.password-store",
+          "mode": "deny"
+        }
+      ]
+    }
+  },
+  "pluginConfigs": {
+    "cc-plugin-sec-default@builtin": {
+      "options": {
+        "allowManagedModsOnly": true
+      }
+    },
+    "secret-guard@alexaiarchitect-secret-guard": {
+      "options": {
+        "prompt_check": "block",
+        "extra_blocked_paths": [],
+        "allowed_paths": []
+      }
+    }
+  }
+}

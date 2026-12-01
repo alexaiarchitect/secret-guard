@@ -1,0 +1,81 @@
+# Cisco skill-scanner policy for a Claude Code plugin repo (stamped from
+# plugin-ci). Only the sections you set override the default (balanced)
+# policy. Reference: docs/user-guide/custom-policy-configuration.md and
+# docs/reference/policy-quick-reference.md in cisco-ai-defense/skill-scanner.
+#
+# Rules for this file:
+# - Prefer `suppressions` (scoped to skills and/or paths) over
+#   `disabled_rules` (which switch a rule off everywhere).
+# - Every suppression gets a `reason` and an `expires` date (YYYY-MM-DD);
+#   after that date it stops applying and the scanner logs a warning.
+# - `paths` globs are relative to the skill directory; `*` does not cross
+#   `/`, use `**` for that. When both `skills` and `paths` are given, both
+#   must match.
+# - Suppressed findings still appear in JSON and SARIF (as dismissed).
+
+suppressions:
+  # audit.py runs the plugin's own hooks/selftest.sh through /bin/bash to
+  # report whether the guard hook works. Claude itself is only granted
+  # Bash(python3 *); widening allowed-tools to satisfy the rule would grant
+  # more than the skill needs.
+  - rule_id: ALLOWED_TOOLS_BASH_VIOLATION
+    skills: ["audit"]
+    reason: "Bundled audit script runs the plugin's own hook self-test with bash; no broader Bash grant is wanted"
+    expires: 2027-06-30
+
+  # The audit skill's description lists the secret stores it checks rules
+  # for (.env, private keys, credential stores). It reads none of them:
+  # tests/test_audit.py fails if the audit opens a secret path.
+  - rule_id: YARA_credential_harvesting_generic
+    skills: ["audit"]
+    paths: ["SKILL.md"]
+    reason: "Description names the secret locations whose protection is audited; nothing is read"
+    expires: 2027-06-30
+
+  # hooks/ is scanned as a pseudo-skill named "hooks". The guard hook is a
+  # blocklist: it has to spell out the commands it denies (env dumps,
+  # find -exec sweeps, sudo wrappers), and the self-test feeds it attack
+  # commands as JSON probes. Neither file runs those commands.
+  - rule_id: DATA_EXFIL_ENV_DUMP
+    skills: ["hooks"]
+    paths: ["pre-tool-use.sh", "selftest.sh"]
+    reason: "Names of env-dump commands appear as patterns to deny and as self-test probes; never executed"
+    expires: 2027-06-30
+  - rule_id: COMPOUND_FIND_EXEC
+    skills: ["hooks"]
+    paths: ["pre-tool-use.sh"]
+    reason: "Text 'find -exec' is part of a deny reason string for sweeps over secret files; not executed"
+    expires: 2027-06-30
+  - rule_id: FIND_EXEC_PATTERN
+    skills: ["hooks"]
+    paths: ["pre-tool-use.sh"]
+    reason: "Text 'find -exec' is part of a deny reason string for sweeps over secret files; not executed"
+    expires: 2027-06-30
+  - rule_id: YARA_system_manipulation_generic
+    skills: ["hooks"]
+    paths: ["pre-tool-use.sh"]
+    reason: "'sudo | doas' is a case label used to look through wrappers when parsing a command; not executed"
+    expires: 2027-06-30
+  - rule_id: YARA_command_injection_generic
+    skills: ["hooks"]
+    paths: ["selftest.sh"]
+    reason: "A curl upload of .env is a JSON probe the self-test expects the hook to deny; not executed"
+    expires: 2027-06-30
+
+# Examples (uncomment and adapt):
+#
+# suppressions:
+#   - rule_id: SECRET_AWS_KEY
+#     skills: ["audit"]  # skill name glob
+#     paths: ["tests/fixtures/**"]
+#     reason: "Fake credentials used as audit test fixtures"
+#     expires: 2027-06-30
+#
+#   # plugin-ci scans hooks/ as a pseudo-skill named "hooks" (hooks.json
+#   # stands in for SKILL.md), so paths are relative to hooks/.
+#   - rule_id: DATA_EXFIL_ENV_VARS
+#     skills: ["hooks"]
+#     paths: ["*.sh"]
+#     severity: LOW
+#     reason: "Hook reads env names (never values) to block dumps; re-rated, not hidden"
+#     expires: 2027-06-30

@@ -1,0 +1,16 @@
+{
+  "enableAllProjectMcpServers": true,
+  "env": {
+    "ANTHROPIC_API_KEY": "__RUNTIME_SECRET__"
+  },
+  "sandbox": {
+    "network": {
+      "tlsTerminate": {}
+    },
+    "credentials": {
+      "envVars": [
+        { "name": "GH_TOKEN", "mode": "mask", "injectHosts": ["api.github.com"] }
+      ]
+    }
+  }
+}

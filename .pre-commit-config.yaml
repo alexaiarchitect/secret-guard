@@ -1,0 +1,91 @@
+# pre-commit config for a Claude Code plugin repo, stamped from
+# alexaiarchitect/plugin-ci templates/pre-commit-config.yaml (v0.1.0).
+# pre-commit has no remote config include, so this file is copied; Dependabot
+# (package-ecosystem: pre-commit) keeps the revs current.
+#
+# Install once: pip install pre-commit pytest && pre-commit install
+# Hooks with language: golang (actionlint, gitleaks) let pre-commit download Go.
+
+# Copied demo projects are left as they are; the case tables rely on exact tabs.
+exclude: ^tests/fixtures/projects/(hardened|unguarded)/
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+        exclude: ^tests/hook_cases/.*\.tsv$
+      - id: trailing-whitespace
+        exclude: ^tests/hook_cases/.*\.tsv$
+      - id: check-yaml
+      - id: check-json
+      - id: check-added-large-files
+      - id: detect-private-key
+        # Test fixtures hold fake keys on purpose.
+        exclude: ^tests/(fixtures|fixture-plugin|hook_cases)/
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: v3.14.1-1
+    hooks:
+      - id: shfmt
+        args: ["-w", "-i", "2"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        # scorecard.yml uses the top-level `cache-mode` key, unknown to
+        # actionlint <= 1.7.12.
+        args: ["-ignore", 'unexpected key "cache-mode"']
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+        args: ["--no-progress", "--offline"]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # Cisco skill-scanner 2.3.2. Installed from its PyPI wheel through a local
+  # hook: the git-repo form (repo: https://github.com/cisco-ai-defense/skill-scanner,
+  # rev: 2.3.2, id: skill-scanner) builds from source and fails without
+  # Go 1.27.1+ ("Go 1.27.1+ is required to build the CEL helper"). Wheels
+  # exist for Python 3.11-3.14 on macOS, Linux and Windows. Offline
+  # analyzers only. To use the policy file and the behavioral analyzer here
+  # too, add .skill_scannerrc.json:
+  #   {"policy": ".skill-scanner-policy.yaml", "use_behavioral": true}
+  - repo: local
+    hooks:
+      - id: skill-scanner
+        name: Scan Agent Skills (cisco-ai-skill-scanner 2.3.2)
+        entry: skill-scanner-pre-commit
+        language: python
+        # The scanner supports Python 3.11-3.14 only; pin one so a newer default
+        # python3 on the machine does not break the install.
+        language_version: python3.13
+        additional_dependencies: ["cisco-ai-skill-scanner==2.3.2"]
+        args: ["--skills-path", "skills", "--scan-all", "--severity", "high", "--lenient"]
+        pass_filenames: false
+        require_serial: true
+        always_run: true
+
+  - repo: https://github.com/alexaiarchitect/plugin-ci
+    rev: 5d936d38989abed111bbcdf7fedeb6d2a81cf83b # frozen: v0.1.0
+    hooks:
+      - id: plugin-validate
+      - id: plugin-pytest
+      - id: hook-case-tables

@@ -1,0 +1,173 @@
+{
+  "schema": "secret-guard.sources/1",
+  "updated": "2026-11-30",
+  "notes": "Upstream sources secret-guard depends on. Run `python3 dev/check_sources.py` (weekly in CI, see .github/workflows/sources-watch.yml). Tiers: 1 = the Claude Code behaviour the hooks, setup and audit rely on (re-check docs/verified.md when one moves); 2 = scanners and secret-detection rules used in CI; 3 = background reading. `verified` lists the docs/verified.md entries to re-check when the source moves.",
+  "sources": [
+    {
+      "name": "docs-hooks",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/hooks.md",
+      "verified": ["P2", "P3", "P4", "P5", "P6", "P10", "O4", "B8", "B9", "B10"],
+      "notes": "hook events, input and output schema, exit codes, onFailure, @file mentions"
+    },
+    {
+      "name": "docs-permissions",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/permissions.md",
+      "verified": ["P4", "O5", "O8", "B1", "B2", "B3", "B4"],
+      "notes": "deny rule syntax and what Read deny rules cover in Bash"
+    },
+    {
+      "name": "docs-sandboxing",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/sandboxing.md",
+      "verified": ["O3", "B10", "B11", "B12", "B13", "B15", "B16", "B17"],
+      "notes": "credentials deny and mask, tlsTerminate, scopes that honour mask"
+    },
+    {
+      "name": "docs-settings-reference",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/settings-reference.md",
+      "verified": ["P7", "O3", "O4", "B1", "B7", "B14", "B19", "B20", "B22"],
+      "notes": "every settings key; pluginConfigs scope; sandbox keys; allowManagedHooksOnly"
+    },
+    {
+      "name": "docs-managed-settings",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/managed-settings.md",
+      "verified": ["O3", "B6"],
+      "notes": "delivery mechanisms and file paths; deploy-organization.md"
+    },
+    {
+      "name": "docs-server-managed-settings",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/server-managed-settings.md",
+      "verified": ["O3"],
+      "notes": "plans, approval dialogs for sandbox.credentials and tlsTerminate"
+    },
+    {
+      "name": "docs-plugins-manifest",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/plugins/manifest-reference.md",
+      "verified": ["P1", "P7", "P9", "P11"],
+      "notes": "plugin.json fields, userConfig, CLAUDE_PLUGIN_OPTION_<KEY>"
+    },
+    {
+      "name": "docs-plugins-components",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/plugins/components.md",
+      "verified": ["P1b", "P9"],
+      "notes": "what a plugin can ship; no bin/"
+    },
+    {
+      "name": "docs-plugins-org",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/plugins/org.md",
+      "verified": ["O3"],
+      "notes": "force-enable, per-repository plugins, update policy"
+    },
+    {
+      "name": "docs-plugin-evals",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/plugin-evals.md",
+      "verified": ["P8"],
+      "notes": "case.yaml schema used by plugin-evals/"
+    },
+    {
+      "name": "docs-env-vars",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/env-vars.md",
+      "verified": ["P6", "O7", "B17"],
+      "notes": "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and what it keeps"
+    },
+    {
+      "name": "docs-mcp",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/mcp.md",
+      "verified": ["B18"],
+      "notes": "${VAR} expansion in .mcp.json; credential variables that read as empty (guide reference mcp-config.md)"
+    },
+    {
+      "name": "claude-code-changelog",
+      "tier": 1,
+      "type": "changelog",
+      "url": "https://code.claude.com/docs/en/changelog.md",
+      "notes": "the delta lists new entries that mention hooks, permissions, sandbox, plugins, settings or credentials"
+    },
+    {
+      "name": "owasp-ast10-index",
+      "tier": 2,
+      "type": "html-page",
+      "url": "https://owasp.github.io/www-project-agentic-skills-top-10/",
+      "notes": "OWASP Agentic Skills Top 10 overview"
+    },
+    {
+      "name": "owasp-ast10-checklist",
+      "tier": 2,
+      "type": "html-page",
+      "url": "https://owasp.github.io/www-project-agentic-skills-top-10/checklist.html",
+      "notes": "the review checklist this plugin is held against"
+    },
+    {
+      "name": "owasp-ast10-scanner-integration",
+      "tier": 3,
+      "type": "html-page",
+      "url": "https://owasp.github.io/www-project-agentic-skills-top-10/skill-scanner-integration.html",
+      "notes": "how OWASP maps skill scanners to the Top 10"
+    },
+    {
+      "name": "owasp-ast10-commits",
+      "tier": 2,
+      "type": "feed",
+      "url": "https://github.com/OWASP/www-project-agentic-skills-top-10/commits/main.atom",
+      "notes": "any change to the OWASP project repository"
+    },
+    {
+      "name": "cisco-skill-scanner-releases",
+      "tier": 2,
+      "type": "feed",
+      "url": "https://github.com/cisco-ai-defense/skill-scanner/releases.atom",
+      "notes": "pinned at 2.3.2 in .pre-commit-config.yaml and plugin-ci"
+    },
+    {
+      "name": "nvidia-skillspector-releases",
+      "tier": 2,
+      "type": "feed",
+      "url": "https://github.com/NVIDIA/SkillSpector/releases.atom",
+      "notes": "optional scanner in plugin-ci, installed from the GitHub release with a pinned SHA-256"
+    },
+    {
+      "name": "gitleaks-releases",
+      "tier": 2,
+      "type": "feed",
+      "url": "https://github.com/gitleaks/gitleaks/releases.atom",
+      "notes": "blocking secret scan; new rules may also suggest new credential shapes for hooks/patterns/credential-shapes.txt"
+    },
+    {
+      "name": "betterleaks-releases",
+      "tier": 2,
+      "type": "feed",
+      "url": "https://github.com/betterleaks/betterleaks/releases.atom",
+      "notes": "non-blocking secret scan run beside gitleaks"
+    },
+    {
+      "name": "zizmor-releases",
+      "tier": 2,
+      "type": "feed",
+      "url": "https://github.com/zizmorcore/zizmor/releases.atom",
+      "notes": "workflow linter; new audits may flag existing workflows"
+    }
+  ]
+}

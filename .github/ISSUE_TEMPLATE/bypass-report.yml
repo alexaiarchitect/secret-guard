@@ -1,0 +1,75 @@
+name: Bypass report
+description: A command or tool call that should have been blocked and was not (no real secrets, known-gap classes welcome).
+title: "[bypass] "
+labels: ["bypass"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste a real secret** in this form, not even a revoked one. Use an obviously fake value such as
+        `sk_test_DEMO_ONLY_0000`. Issues are public.
+
+        **A working bypass that exposes secrets goes to private vulnerability reporting**, not here:
+        https://github.com/alexaiarchitect/secret-guard/security/advisories/new (see SECURITY.md).
+        Use this form for techniques in a documented known-gap class, or for ideas you have not confirmed.
+  - type: checkboxes
+    id: no-secret
+    attributes:
+      label: Confirmation
+      options:
+        - label: This report contains no real secret, token, key or password.
+          required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or tool call that got through
+      description: The exact command, or the tool name and input. Replace any value that looks like a credential with a fake one.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Which path or behaviour should have been blocked, and why.
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Tool name
+      placeholder: Bash, Read, Edit, an MCP tool name ...
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: secret-guard version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      description: Output of `claude --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Ubuntu 24.04, WSL2 ...
+    validations:
+      required: true
+  - type: input
+    id: bash
+    attributes:
+      label: bash version
+      description: Output of `bash --version | head -1`.
+  - type: textarea
+    id: settings
+    attributes:
+      label: Relevant settings
+      description: Deny rules, sandbox settings or plugin options in effect. Names and keys only; no values of secrets.
+      render: json

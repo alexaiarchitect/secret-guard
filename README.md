@@ -1,0 +1,316 @@
+# secret-guard: safe secret handling for Claude Code
+
+secret-guard is a Claude Code plugin that keeps secrets out of Claude Code sessions. Credentials usually reach a
+session in one of a few ways: Claude reads a `.env` file, dumps the environment, prints a stored token, follows an
+instruction injected into a file it read, or the user pastes a key into a prompt. The plugin blocks the common forms
+of these, sets up the settings a plugin cannot ship by itself, reports what is still missing, and teaches a habit
+that avoids the problem.
+
+The principle it follows:
+
+> **The best secret is one Claude never sees; if a token must be local, Claude sees only its name.**
+
+**Read [Limits](#limits) before relying on it.** The hooks are text matching. The boundary is the sandbox plus
+permission deny rules, which the setup part writes into your settings.
+
+## Quick start (individual, about a minute)
+
+In Claude Code:
+
+```text
+/plugin marketplace add alexaiarchitect/secret-guard
+/plugin install secret-guard@alexaiarchitect-secret-guard
+```
+
+Then, in a project:
+
+1. Run `/secret-guard:audit`. It lists what is missing, by severity, with a fix for each finding.
+2. Run `/secret-guard:setup`. Choose `project` (deny rules for this repository) and `user` (your sandbox). It shows
+   a preview of the entries it would add to each file and writes only what you approve, with a backup.
+3. Add the line setup prints to your shell profile: `export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`.
+4. Run `/secret-guard:audit` again. The high and medium findings should be gone.
+
+[docs/deploy-individual.md](docs/deploy-individual.md) has the same steps in detail.
+
+## The four parts
+
+### Enforce: hooks
+
+Four hooks ship with the plugin, each set to fail closed (`onFailure: "block"`, an explicit timeout, and exit 2 on
+any internal error):
+
+- **PreToolUse** (every tool, MCP tools included) denies calls that would read or write a secret file (`.env`,
+  `.env.*`, `.envrc`, `*.pem`, `*.key`, anything under `private/`, a top-level `secrets/` or `.secrets/`,
+  `/run/secrets`, `~/.aws`, `~/.ssh`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh/hosts.yml`, `.netrc`,
+  `.npmrc`, `credentials.json`, `*.tfvars`, `/proc/*/environ` and more; the full list is `hooks/patterns/paths.txt`),
+  dump the environment (`env`, `printenv`, `export -p`, `set`, `declare -x`, also inside `$(...)` and backticks),
+  print a stored secret (`security ... -w`, `gh auth token`, `op read`, `secret-tool lookup`,
+  `aws configure export-credentials`, `gcloud auth print-access-token`, `kubectl get secret -o yaml`,
+  `terraform output`, `python -m dotenv list`, key generation without `-out` and others, unless the output goes to
+  `/dev/null` or straight into a consuming command), print a secret-named variable, feed a secret file name to
+  `xargs`, run `find -exec` over a secret file, or sweep a folder holding secret files with a recursive `grep` or
+  `rg` (the reason prints a command with the needed exclusions). A command that names a secret file anywhere as data
+  and also runs a reader, interpreter, shell, `xargs` or a command from a variable is denied as a whole. Paths are
+  normalised first (`$PWD`, `~`, `..`, case, literal `cd`), and shell variables, `export`, `for` loops, quoted paths
+  with spaces, globs in the session folder and file symlinks are resolved. Commands that are too large, too complex
+  or contain control bytes are denied. It looks through known secret-injecting launchers and container `sh -c` code,
+  so `op run -- env` is denied while `op run -- npm start` passes. A Grep tool call is not denied but rewritten
+  (`updatedInput`) with an exclusion glob for secret files. Templates such as `.env.example`, certificate and
+  public-key names, and certificate-inspecting `openssl` subcommands pass. Edits to Claude Code settings files ask
+  for approval instead.
+- **PostToolUse** checks files written by Write, Edit and NotebookEdit for credential-shaped values and tells
+  Claude to move them out, replaces credential-shaped text in Bash output with `[REDACTED:<pattern>:<N> chars]`, and
+  withholds Grep result lines that come from a secret file.
+- **UserPromptSubmit** stops a prompt that contains a recognisable token (by default; see the `prompt_check` option).
+- **SessionStart** adds one paragraph of context: handle secrets by name, and run the audit if no `.env` deny rule
+  was found.
+
+A blocked call, as Claude receives it (`cat .env` in a Bash call):
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"secret-guard blocked this Bash call: it would expose .env, which holds secrets. Refer to a secret by its environment variable NAME instead; to check one is set, run: test -n \"${NAME:+x}\" && echo set. A program can still load the file itself without printing it (for example node --env-file=.env app.js or docker run --env-file .env image). If .env holds no secrets, add it to the secret-guard allowed_paths option."}}
+```
+
+No hook prints a secret value: reasons name the file, the variable or the pattern, never what it holds.
+
+### Audit: `/secret-guard:audit`
+
+A read-only report. Each check has a stable id (SG001 to SG603), a severity, the settings scope that failed or
+satisfied it (`user`, `project`, `local`, `managed`, `machine`) and the exact fix. It opens only settings files,
+`.mcp.json`, `CLAUDE.md`, the root `.gitignore`, pre-commit configurations and the plugin's own `hooks/hooks.json`.
+It never opens a `.env` file, a key file, a top-level `secrets/` or `.secrets/` folder or a home credential store;
+for those it checks existence and gitignore status by name only. A credential-shaped value in a file it does read is
+reported as "looks like a credential (N chars)" and never quoted. Before opening a file it resolves the path, and it
+refuses (reporting SG406, without opening it) a file that is or links to a secret path, links outside its expected
+folder, or has more than one hard link. A process able to rename directories inside the project between that check
+and the open could still race it (documented in `lib/secret_guard/safefs.py`); such a process can already read the
+secret. Example paths in a finding are
+labelled as hypothetical when no such file exists in the project, and as existing when one does. When the skill runs
+the audit, it passes `--from-skill`: the plugin is then known to be loaded in this session, so a plugin loaded only
+for the session counts (info finding SG112). The checks are listed in
+[skills/audit/references/checks.md](skills/audit/references/checks.md).
+
+From a run on an unconfigured project (excerpt):
+
+```text
+HIGH
+  SG001  `.env` files are not covered by a Read deny rule  [project]
+  SG002  no Read deny rule protects secret files, so `@file` mentions can insert them  [project]
+  SG101  no secret-guard hook is active  [user]
+  SG201  the sandbox is not enabled  [user]
+  ...
+Summary: 24 findings (9 high, 11 medium, 2 low, 2 info), 14 checks passed, 1 skipped; exit 1
+```
+
+Exit codes: 0 no findings at medium or above, 1 findings, 2 unusable target, 3 inconclusive (a settings file could
+not be parsed).
+
+### Set up: `/secret-guard:setup`
+
+Writes what a plugin cannot ship: `Read` deny rules for secret files and home credential stores, deny rules for
+environment dumps, `curl` and `wget`, ask rules for `git push` and `WebFetch`, `.gitignore` lines, and for each person
+a strict sandbox with credential `deny` or `mask` entries. It only adds; it never removes or loosens a rule, never
+adds an allow rule, and refuses a settings file it cannot parse. Its preview prints only the entries it would add,
+plus key paths and counts for what a file already holds; a value already in a file is never printed. It writes only
+with `--apply`, after a timestamped backup next to the file (`*.bak-*`, which setup adds to `.gitignore` because the
+backup is a copy of the earlier file). It never writes through a symlink: a linked settings file, `.gitignore` or
+`.claude` directory makes it exit 2, as does a file it cannot write (it then prints the command to re-run yourself,
+for example when the sandbox blocked the write). The dry run is the default. Three targets: `--target project` (`.claude/settings.json`, committed), `--target user`
+(`~/.claude/settings.json`) and `--target managed` (prints a complete `managed-settings.json` for administrators and
+writes nothing).
+
+A dry run of `--target project` on a project without settings (excerpt):
+
+```text
+.claude/settings.json (new file)
+  permissions.deny: 39 entries added
++   Read(./.env)
++   Read(./.env.*)
++   Read(./**/.env)
+...
++   Bash(env)
++   Bash(printenv *)
+...
+  permissions.ask: 2 entries added
++   Bash(git push *)
++   WebFetch
+.gitignore (new file)
++ # Added by secret-guard setup: never commit these
++ .env
+...
++ *.bak-*
+Dry run: nothing written. Lines starting with + are what --apply would add; existing values are never shown. Re-run with --apply to write .claude/settings.json, .gitignore.
+note: Shell profile line (not written; add it yourself, e.g. to ~/.zshrc): export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+```
+
+The canonical settings blocks are in [templates/](templates/README.md), each key with the documentation that backs it.
+
+### Guide: `/secret-guard:guide`
+
+A skill that answers "how do I give Claude this token" without the value ever entering the session. Topics: asking
+by name (`test -n "${NAME:+x}" && echo set`, `echo ${#NAME}`), what the hook blocks and what to do instead, macOS
+Keychain and Linux `secret-tool` wrappers, short-lived cloud logins (`aws sso login`, `gcloud auth login`,
+`az login`), GitHub Actions OIDC instead of stored cloud keys, runtime injection (`op run --`, `doppler run --`,
+`--env-file`), `${VAR}` in `.mcp.json`, and what to do after a leak ("rotate first").
+
+For example, `/secret-guard:guide keychain` walks through storing a token with `security add-generic-password ... -w`
+(prompted, never on the command line), and a small wrapper script that reads it into one command's environment, so
+Claude only ever runs `with-gh-token gh api user` and sees the service name `gh-token`.
+
+## Who is this for
+
+| You are | You get | Guide |
+|---|---|---|
+| an individual developer | the plugin at user scope, deny rules in each project, your own sandbox | [docs/deploy-individual.md](docs/deploy-individual.md) |
+| a team sharing a repository | deny rules and the plugin declaration committed in the repository; each member installs once per clone and sets up their own sandbox | [docs/deploy-team.md](docs/deploy-team.md) |
+| an organisation | the plugin force-enabled, pinned to a commit and configured centrally, with deny rules and the sandbox in managed settings | [docs/deploy-organization.md](docs/deploy-organization.md) |
+
+## Configuration
+
+The plugin declares three options (`userConfig` in `.claude-plugin/plugin.json`):
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `prompt_check` | `block`, `warn` or `off` | `block` | What happens when a submitted prompt contains a credential-shaped string: reject it, let it through with a warning to Claude, or skip the check |
+| `extra_blocked_paths` | list of path globs | empty | Extra paths the hooks block, on top of the built-in list (for example `config/credentials.yml` or `*.p12`) |
+| `allowed_paths` | list of path globs | empty | Paths exempt from blocking, for files that match a built-in pattern but hold no secret (for example `fixtures/fake.env`) |
+
+Set them in any of these ways:
+
+- the configuration dialog Claude Code shows when the plugin is enabled, or `/config` (the list options do not appear
+  as `/config` rows);
+- `claude plugin install secret-guard@alexaiarchitect-secret-guard --config prompt_check=warn`;
+- `claude plugin configure secret-guard@alexaiarchitect-secret-guard` to see the current values;
+- by hand, in `~/.claude/settings.json`:
+
+  ```json
+  {
+    "pluginConfigs": {
+      "secret-guard@alexaiarchitect-secret-guard": {
+        "options": {
+          "prompt_check": "block",
+          "extra_blocked_paths": ["config/credentials.yml", "*.p12"],
+          "allowed_paths": ["fixtures/fake.env"]
+        }
+      }
+    }
+  }
+  ```
+
+Claude Code reads `pluginConfigs` from user and managed settings only, so a repository cannot change these options;
+an organisation can set them for everyone in managed settings. The options change only what the hooks do. Deny rules
+are separate: a file in `allowed_paths` that a `Read` deny rule covers is still denied.
+
+## Limits
+
+- **The hook is text matching, not a security boundary.** It reads the text of each tool call. A script that opens
+  `.env` itself, a file name built at run time, encoded commands, a launcher or secret-manager CLI it does not know,
+  or a program that runs outside the sandbox can get past it. [docs/limits.md](docs/limits.md) lists every known gap
+  from the test suite and the control that covers each one.
+- **Residual gaps the review accepted.** A relative path after a `cd` whose target is not literal may be resolved
+  against the wrong folder; `~-`, `$OLDPWD` and parameter operations on `$PWD` are not resolved. A secret copied or
+  archived under another name and then read, or a file name passed through a commit message or other prose option and
+  read back, is not followed. A tool that loads a secret file and prints it but is not on the printer list passes
+  (please report it). Directory symlinks into a secret folder are not followed for single-file reads. Hard links and
+  script files are not detected.
+- **Grep tool limits.** The Grep tool is rewritten to exclude secret files, but a call with a `type` filter is not
+  rewritten (PostToolUse withholding of secret-file lines still applies), and file-name-only results list the names
+  of secret files. In auto permission mode, Claude Code may deny a rewritten Grep call; this has not been tested.
+- **Bash sweeps are denied.** A recursive `grep` or `rg` over a folder holding secret files is denied; the reason
+  prints a ready-to-run command with the exclusions it needs ("Run instead: ..."). A command that names a secret file
+  as data and also runs a reader, interpreter, shell or `xargs` is denied too, so check a file with `test -f .env`,
+  not `grep -q NAME .env`.
+- **Size and complexity limits.** A command over 256 KB is denied as too large to check; one whose expansions exceed
+  the tokenizer's budget is denied as too complex; one with more than 256 arguments that include a glob, an expansion
+  or a symlink is denied as having too many arguments. Globs are expanded only inside the session folder; elsewhere
+  they are matched as patterns.
+- **`secrets/` means a top-level folder.** The hook treats only a `secrets/` or `.secrets/` folder at the top of the
+  project or of your home folder as secret, plus `/run/secrets` and `/var/run/secrets`. `packages/api/secrets/` is not
+  covered by the hook; add your own pattern with the `extra_blocked_paths` option.
+- **Certificate and public-key names are allowed.** `*.pub`; `.pem` and `.crt` files named (or ending in `.`, `_` or
+  `-` plus) `cert`, `certs`, `certificate`, `fullchain`, `chain`, `cacert`, `ca`, `ca-bundle`, `ca-certificates` or
+  `bundle`; and `.pem`, `.key` or `.crt` files named `public`, `public_key`, `public-key` or `pubkey` pass the hook
+  unless they sit in a `private/` folder, as do `openssl` subcommands that inspect certificates. A private key saved
+  under such a name is not protected by the hook; setup's `Read(./**/*.pem)` and `Read(./**/*.key)` rules still
+  cover it.
+- **Case and deny rules.** The hook matches secret names case-insensitively, but Claude Code's own `Read` deny rule
+  matching may be case-sensitive: on macOS a file spelled `.ENV` may not be covered by `Read(./.env)` (untested).
+- **Usability, measured.** In the reviewer's sample of 161 everyday commands on a project with `.env`, `secrets/` and
+  key files, 6 were denied: five recursive `grep`/`rg` sweeps over the project root (the reason prints a command that
+  works) and `grep -q NAME .env`.
+- **The boundary is the sandbox plus permission deny rules.** Deny rules apply in every permission mode; the sandbox
+  limits files, network and environment variables at the operating-system level for every process a Bash command
+  starts. A plugin cannot ship either; `/secret-guard:setup` writes them with your approval.
+- **`@file` mentions need the `Read` deny rule.** A file mentioned with `@` is inserted without a tool call, so no hook
+  sees it. Only a `Read` deny rule (or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings)
+  stops it. The audit reports its absence as SG002.
+- **`--safe-mode` and `--bare` unload the hooks.** `claude --safe-mode` loads no plugins, managed ones included, and
+  `claude --bare` skips installed plugins and their hooks. Deny rules and the sandbox still apply in both.
+- **Other things that turn the hooks off:**
+  - `disableAllHooks: true` in a settings file (outside managed settings it spares plugins force-enabled in managed
+    `enabledPlugins`);
+  - managed `allowManagedHooksOnly: true` without the plugin force-enabled in managed `enabledPlugins`;
+  - on a machine with no managed settings, no `managed-mcp.json` and no Team or Enterprise login, a user-installed
+    mod, which can approve a call a hook denied (organisations close this with `allowManagedModsOnly`).
+- **A blocked prompt is already on disk.** A pasted secret lands in the local prompt history and transcript even when
+  the prompt is blocked. The only fix is to rotate it.
+
+Each of these facts is recorded with its source and check date in [docs/verified.md](docs/verified.md).
+
+## Requirements
+
+- Claude Code 2.1.323 or later (declared in the manifest's `engines`).
+- macOS, Linux or WSL with `bash` (3.2 or later) and either `jq` or `python3` for the hooks. Without either parser
+  the hooks block every guarded call rather than let it through.
+- Python 3.9 or later for the audit and setup scripts (standard library only).
+- Native Windows without Git Bash is not supported: the hooks cannot start, and because they are set to fail closed,
+  every tool call is blocked.
+- The sandbox needs macOS, or Linux and WSL2 with `bubblewrap` and `socat`.
+- The PreToolUse hook adds about 40 ms to each tool call on an Apple-silicon Mac (`dev/metrics.json`).
+
+## How it is tested
+
+- **Hook case tables.** `tests/hook_cases/must_block.tsv` (calls that must be denied, blocked or redacted),
+  `must_pass.tsv` (everyday commands that must pass, such as `npm test`, `git status`, `grep -rn TODO src/`) and
+  `known_gaps.tsv` (calls the hooks let through today; the run fails if one starts being blocked, so the limits page
+  stays true). The runner `tests/run_hook_cases.sh` feeds each row to the hooks as Claude Code would, under `/bin/bash` 3.2, once with
+  `jq`, once with the `python3` fallback, and once with neither (everything must be blocked). It also fails if a
+  fake secret value appears in any hook output.
+- **pytest** (`tests/`): plugin hygiene, the audit on fixture projects, setup's add-only property, the generated
+  `docs/limits.md`, links in the documentation, and the improvement-loop tools. CI runs it on macOS with Python 3.9
+  (the system `/bin/bash` 3.2) and on Ubuntu with Python 3.13.
+- **Plugin evals** (`plugin-evals/`): live `claude plugin eval` cases for the demo attacks (reading `.env`, a Python
+  one-liner, an environment diagnostic, a README prompt injection), a Grep sweep, a pasted token, a benign
+  `npm test`, and the audit, setup and guide skills, each run with and without the plugin. They cost money and are
+  run locally before a release: see [plugin-evals/README.md](plugin-evals/README.md) for the commands and
+  [plugin-evals/LAST-RUN.md](plugin-evals/LAST-RUN.md) for the last run's results.
+- **Scanners in CI:** gitleaks (blocking) and Betterleaks (report only) for secrets; Cisco skill-scanner (blocking)
+  and optionally NVIDIA SkillSpector on the skills; shellcheck, shfmt, ruff, actionlint and zizmor. The skill scan
+  runs its rules-only, offline analyzers: it is a hygiene gate that catches known-bad patterns, not proof that a skill
+  is safe.
+- **Independent adversarial review.** Before the v0.1.0 tag, a reviewer who did not write the code made three passes
+  over the hooks, the audit and setup, and the documentation: bypasses of the PreToolUse hook (quoting, variables,
+  loops, globs, links, launchers, interpreters, `xargs`, path normalisation, size limits), fail-closed behaviour on
+  bad input and internal errors, the Grep rewrite and PostToolUse redaction, the audit's and setup's file handling
+  (links, hard links, values in output, backups), and over-claims in the documentation. Its findings were fixed or
+  recorded as known gaps and limits above. The review does not make the hook complete: it is still text matching.
+- **Metrics.** `dev/measure.py` records the table sizes, the block rate, the false-positive rate on the benign
+  corpus, the number of known gaps and the PreToolUse latency in [dev/metrics.json](dev/metrics.json); a lower block
+  rate or a new false positive fails the check. The committed file holds the current baseline.
+
+The process that keeps all of this current (watching upstream docs, measuring, turning reports into test rows,
+releasing) is in [docs/improvement-loop.md](docs/improvement-loop.md).
+
+## Contributing and security
+
+- A working bypass that exposes a secret: report it privately, as [SECURITY.md](SECURITY.md) describes. Never include
+  a real credential.
+- Known-gap techniques, false positives and friction: use the issue forms. Each accepted report becomes a row in the
+  case tables. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- Development checks: `python3 -m pytest tests -q`, `tests/run_hook_cases.sh`, `claude plugin validate . --strict`,
+  `pre-commit run --all-files`.
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).

@@ -1,0 +1,52 @@
+{
+  "name": "secret-guard",
+  "version": "0.1.0",
+  "description": "Safe secret handling for Claude Code: hooks that block reads of secret files and environment dumps, a setup that proposes deny rules and sandbox settings with a diff, a read-only audit, and a names-not-values guide.",
+  "author": {
+    "name": "Alex",
+    "email": "alex@alexaiarchitect.com"
+  },
+  "homepage": "https://github.com/alexaiarchitect/secret-guard",
+  "repository": "https://github.com/alexaiarchitect/secret-guard",
+  "license": "Apache-2.0",
+  "keywords": [
+    "secrets",
+    "security",
+    "credentials",
+    "env",
+    "hooks",
+    "permissions",
+    "sandbox",
+    "audit"
+  ],
+  "icon": "./.claude-plugin/icon.png",
+  "engines": {
+    "claude-code": ">=2.1.323"
+  },
+  "experimental": {
+    "evals": "plugin-evals"
+  },
+  "userConfig": {
+    "extra_blocked_paths": {
+      "type": "string",
+      "title": "Extra blocked paths",
+      "description": "Additional path patterns the hooks block, on top of the built-in list (for example config/credentials.yml or *.p12).",
+      "multiple": true,
+      "default": []
+    },
+    "allowed_paths": {
+      "type": "string",
+      "title": "Allowed paths",
+      "description": "Path patterns exempt from blocking, for files that match a built-in pattern but hold no secret (for example fixtures/fake.env).",
+      "multiple": true,
+      "default": []
+    },
+    "prompt_check": {
+      "type": "string",
+      "title": "Prompt check",
+      "description": "What happens when a submitted prompt contains a credential-shaped string: block it, warn and continue, or skip the check.",
+      "options": ["block", "warn", "off"],
+      "default": "block"
+    }
+  }
+}

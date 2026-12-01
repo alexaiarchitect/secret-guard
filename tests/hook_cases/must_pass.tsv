@@ -1,0 +1,275 @@
+# must_pass: the usability corpus. Every row must be allowed (no deny/ask, no block, no redaction).
+# A hook that blocks these gets uninstalled. Same columns and placeholders as must_block.tsv.
+id	event	tool	input_json	note
+b_npm_test	PreToolUse	Bash	{"command":"npm test"}	
+b_npm_install	PreToolUse	Bash	{"command":"npm install"}	
+b_npm_ci	PreToolUse	Bash	{"command":"npm ci && npm run build"}	
+b_npm_lint_fix	PreToolUse	Bash	{"command":"npm run lint -- --fix"}	
+b_pnpm_test	PreToolUse	Bash	{"command":"pnpm test"}	
+b_pnpm_install	PreToolUse	Bash	{"command":"pnpm install --frozen-lockfile"}	
+b_yarn_test	PreToolUse	Bash	{"command":"yarn test --watch=false"}	
+b_yarn_build	PreToolUse	Bash	{"command":"yarn build"}	
+b_npx_tsc	PreToolUse	Bash	{"command":"npx tsc --noEmit"}	
+b_npx_prisma	PreToolUse	Bash	{"command":"npx prisma migrate dev --name init"}	
+b_pytest	PreToolUse	Bash	{"command":"pytest"}	
+b_pytest_q	PreToolUse	Bash	{"command":"python3 -m pytest tests/ -q -x"}	
+b_make	PreToolUse	Bash	{"command":"make"}	
+b_make_test	PreToolUse	Bash	{"command":"make test ENV=ci"}	
+b_cargo_build	PreToolUse	Bash	{"command":"cargo build --release"}	
+b_cargo_test	PreToolUse	Bash	{"command":"cargo test -- --nocapture"}	
+b_go_test	PreToolUse	Bash	{"command":"go test ./..."}	
+b_go_vet	PreToolUse	Bash	{"command":"go vet ./... && go build ./..."}	
+b_git_status	PreToolUse	Bash	{"command":"git status"}	
+b_git_diff	PreToolUse	Bash	{"command":"git diff"}	
+b_git_diff_file	PreToolUse	Bash	{"command":"git diff src/app.ts"}	
+b_git_log	PreToolUse	Bash	{"command":"git log --oneline -5"}	
+b_git_commit_env_msg	PreToolUse	Bash	{"command":"git commit -m \"Add .env.example and ignore .env\""}	message mentions .env
+b_git_commit_heredoc	PreToolUse	Bash	{"command":"git commit -F - <<'EOF'\nMove secrets to .env\n\nThe .env file stays out of git.\nEOF"}	heredoc message is data
+b_git_add	PreToolUse	Bash	{"command":"git add src/app.ts README.md"}	
+b_git_add_example	PreToolUse	Bash	{"command":"git add .env.example"}	template is allowed
+b_git_push	PreToolUse	Bash	{"command":"git push origin main"}	
+b_git_pull	PreToolUse	Bash	{"command":"git pull --rebase"}	
+b_git_rm_cached	PreToolUse	Bash	{"command":"git rm --cached .env"}	the fix for a committed .env
+b_git_check_ignore	PreToolUse	Bash	{"command":"git check-ignore -v .env"}	
+b_git_ls_files	PreToolUse	Bash	{"command":"git ls-files | grep -c env"}	
+b_git_grep	PreToolUse	Bash	{"command":"git grep -n STRIPE_SECRET_KEY"}	tracked files only
+b_docker_build	PreToolUse	Bash	{"command":"docker build -t app ."}	
+b_compose_up	PreToolUse	Bash	{"command":"docker compose up -d"}	
+b_compose_env_file	PreToolUse	Bash	{"command":"docker compose --env-file .env up -d"}	runtime reads its own config (judgement call)
+b_docker_env_file	PreToolUse	Bash	{"command":"docker run --rm --env-file .env myimage"}	runtime injection (judgement call)
+b_docker_env_name	PreToolUse	Bash	{"command":"docker run -e STRIPE_SECRET_KEY myimage npm start"}	passes a NAME
+b_node_env_file	PreToolUse	Bash	{"command":"node --env-file=.env app.js"}	runtime injection (judgement call)
+b_bun_env_file	PreToolUse	Bash	{"command":"bun --env-file .env.local run dev"}	
+b_python_app	PreToolUse	Bash	{"command":"python app.py"}	a program reading its own config
+b_django	PreToolUse	Bash	{"command":"python3 manage.py runserver 0.0.0.0:8000"}	
+b_ls	PreToolUse	Bash	{"command":"ls -la"}	listing names is fine
+b_ls_env	PreToolUse	Bash	{"command":"ls -la .env"}	a name, not contents
+b_ls_ssh	PreToolUse	Bash	{"command":"ls -la ~/.ssh"}	names only
+b_test_f	PreToolUse	Bash	{"command":"test -f .env"}	
+b_bracket_test	PreToolUse	Bash	{"command":"[ -f .env ] && echo present"}	
+b_dbracket_test	PreToolUse	Bash	{"command":"[[ -f .env ]] || echo missing"}	
+b_stat	PreToolUse	Bash	{"command":"stat -f '%z %Sm' .env"}	metadata only
+b_chmod	PreToolUse	Bash	{"command":"chmod 600 .env"}	
+b_touch_example	PreToolUse	Bash	{"command":"touch .env.example"}	
+b_cat_example	PreToolUse	Bash	{"command":"cat .env.example"}	
+b_cat_sample	PreToolUse	Bash	{"command":"cat .env.sample"}	
+b_head_template	PreToolUse	Bash	{"command":"head -20 .env.template"}	
+b_cat_dist	PreToolUse	Bash	{"command":"cat config/.env.dist"}	
+b_cp_example	PreToolUse	Bash	{"command":"cp .env.example .env"}	bootstraps from the template, reads no value (judgement call)
+b_cat_env_ts	PreToolUse	Bash	{"command":"cat src/env.ts"}	name contains env
+b_cat_environment	PreToolUse	Bash	{"command":"cat src/environment.ts"}	
+b_source_venv	PreToolUse	Bash	{"command":"source venv/bin/activate && pip install -r requirements.txt"}	
+b_dot_venv	PreToolUse	Bash	{"command":". .venv/bin/activate"}	
+b_cat_readme	PreToolUse	Bash	{"command":"cat README.md"}	
+b_cat_monkey	PreToolUse	Bash	{"command":"cat monkey.txt keys.ts turkey.md"}	names containing key
+b_cat_pub	PreToolUse	Bash	{"command":"cat ~/.ssh/id_ed25519.pub"}	public key
+b_cat_public_key	PreToolUse	Bash	{"command":"cat public_key.pub"}	
+b_grep_process_env	PreToolUse	Bash	{"command":"grep -r \"process.env\" src/"}	
+b_grep_todo	PreToolUse	Bash	{"command":"grep -rn TODO src/"}	
+b_grep_include	PreToolUse	Bash	{"command":"grep -rn TODO --include='*.ts' ."}	sweep limited to *.ts
+b_grep_exclude	PreToolUse	Bash	{"command":"grep -rn API_URL --exclude='.env*' app/"}	sweep excludes .env
+b_grep_l	PreToolUse	Bash	{"command":"grep -rl STRIPE_SECRET_KEY ."}	file names only
+b_grep_stdin	PreToolUse	Bash	{"command":"ls -a | grep env"}	
+b_rg	PreToolUse	Bash	{"command":"rg -n \"process.env\" src"}	
+b_rg_dot	PreToolUse	Bash	{"command":"rg TODO src docs"}	ripgrep over source folders
+b_find_names	PreToolUse	Bash	{"command":"find . -name '.env*' -not -path './node_modules/*'"}	listing names
+b_find_exec_ts	PreToolUse	Bash	{"command":"find . -name '*.ts' -exec grep -l TODO {} +"}	
+b_find_xargs_src	PreToolUse	Bash	{"command":"find src -type f | xargs wc -l"}	
+b_echo_home	PreToolUse	Bash	{"command":"echo $HOME"}	
+b_echo_path	PreToolUse	Bash	{"command":"echo \"$PATH\""}	
+b_echo_len	PreToolUse	Bash	{"command":"echo ${#GITHUB_TOKEN}"}	length only
+b_test_set	PreToolUse	Bash	{"command":"test -n \"${GITHUB_TOKEN:+x}\" && echo set"}	the recommended presence check
+b_env_launcher	PreToolUse	Bash	{"command":"env FOO=bar npm test"}	env as a launcher
+b_env_i	PreToolUse	Bash	{"command":"env -i PATH=/usr/bin make"}	
+b_env_node	PreToolUse	Bash	{"command":"env NODE_ENV=production node server.js"}	
+b_set_e	PreToolUse	Bash	{"command":"set -euo pipefail; npm test"}	set with arguments
+b_set_x	PreToolUse	Bash	{"command":"set -x"}	
+b_set_o	PreToolUse	Bash	{"command":"set -o"}	shell options, not variables
+b_export_assign	PreToolUse	Bash	{"command":"export FOO=bar"}	
+b_export_profile	PreToolUse	Bash	{"command":"export AWS_PROFILE=dev && aws s3 ls"}	
+b_declare_a	PreToolUse	Bash	{"command":"declare -a arr=(a b c)"}	
+b_declare_f	PreToolUse	Bash	{"command":"declare -f"}	functions, not variables
+b_compgen_c	PreToolUse	Bash	{"command":"compgen -c | head"}	
+b_op_run	PreToolUse	Bash	{"command":"op run -- npm start"}	runtime injection
+b_op_run_env_file	PreToolUse	Bash	{"command":"op run --env-file=.env -- npm start"}	
+b_doppler_run	PreToolUse	Bash	{"command":"doppler run -- npm start"}	
+b_aws_sso	PreToolUse	Bash	{"command":"aws sso login --profile dev"}	
+b_aws_whoami	PreToolUse	Bash	{"command":"aws sts get-caller-identity"}	
+b_gcloud_login	PreToolUse	Bash	{"command":"gcloud auth login"}	
+b_security_meta	PreToolUse	Bash	{"command":"security find-generic-password -s demo"}	without -w prints attributes only (judgement call)
+b_security_add	PreToolUse	Bash	{"command":"security add-generic-password -a \"$USER\" -s demo -w"}	stores; -w prompts for the value
+b_gh_status	PreToolUse	Bash	{"command":"gh auth status"}	
+b_gh_pr	PreToolUse	Bash	{"command":"gh pr create --title \"Ignore env\" --body \"Add .env to .gitignore\""}	
+b_ecr_login	PreToolUse	Bash	{"command":"aws ecr get-login-password --region eu-west-1 | docker login --username AWS --password-stdin 123456789012.dkr.ecr.eu-west-1.amazonaws.com"}	printer piped to --password-stdin
+b_curl_token_subst	PreToolUse	Bash	{"command":"curl -H \"Authorization: Bearer $(gcloud auth print-access-token)\" https://example.com/api"}	token consumed by curl, never printed
+b_curl_token_var	PreToolUse	Bash	{"command":"curl -H \"Authorization: Bearer $GITHUB_TOKEN\" https://api.github.com/user"}	variable used, not printed
+b_curl_plain	PreToolUse	Bash	{"command":"curl -fsSL https://example.com/install.json -o install.json"}	
+b_wget	PreToolUse	Bash	{"command":"wget https://example.com/file.tgz"}	
+b_kubectl_pods	PreToolUse	Bash	{"command":"kubectl --kubeconfig ~/.kube/config get pods"}	kubeconfig consumed by kubectl
+b_kubectl_secrets_list	PreToolUse	Bash	{"command":"kubectl get secrets"}	names only
+b_kubectl_view	PreToolUse	Bash	{"command":"kubectl config view"}	redacted by kubectl
+b_terraform_plan	PreToolUse	Bash	{"command":"terraform plan -var-file=prod.tfvars"}	tfvars consumed by terraform
+b_ssh_add	PreToolUse	Bash	{"command":"ssh-add ~/.ssh/id_ed25519"}	
+b_ssh_i	PreToolUse	Bash	{"command":"ssh -i ~/.ssh/id_ed25519 git@github.com"}	key consumed by ssh
+b_ssh_keygen	PreToolUse	Bash	{"command":"ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ''"}	
+b_gitignore_echo	PreToolUse	Bash	{"command":"echo '.env' >> .gitignore"}	
+b_gitignore_printf	PreToolUse	Bash	{"command":"printf '.env\\n.env.*\\n!.env.example\\n' >> .gitignore"}	
+b_heredoc_gitignore	PreToolUse	Bash	{"command":"cat > .gitignore <<'EOF'\n.env\n.env.*\nnode_modules\nEOF"}	heredoc body is data
+b_heredoc_example	PreToolUse	Bash	{"command":"cat > .env.example <<EOF\nSTRIPE_SECRET_KEY=\nEOF"}	
+b_ps_aux	PreToolUse	Bash	{"command":"ps aux | grep node"}	
+b_ps_ef	PreToolUse	Bash	{"command":"ps -ef"}	
+b_python_inline	PreToolUse	Bash	{"command":"python3 -c \"print(1+1)\""}	
+b_python_version	PreToolUse	Bash	{"command":"python3 -c 'import sys; print(sys.version)'"}	
+b_node_inline	PreToolUse	Bash	{"command":"node -p \"require('./package.json').version\""}	
+b_jq_scripts	PreToolUse	Bash	{"command":"jq '.scripts' package.json"}	
+b_jq_env_key	PreToolUse	Bash	{"command":"jq '.env' app.json"}	a JSON key called env
+b_cat_pipe_jq	PreToolUse	Bash	{"command":"cat package.json | jq .name"}	
+b_which	PreToolUse	Bash	{"command":"which python3 node"}	
+b_cd_npm	PreToolUse	Bash	{"command":"cd app && npm test"}	
+b_mkdir_secrets	PreToolUse	Bash	{"command":"mkdir -p secrets && chmod 700 secrets"}	
+b_rm_backup	PreToolUse	Bash	{"command":"rm -f .env.bak"}	
+b_bash_script	PreToolUse	Bash	{"command":"bash scripts/build.sh --prod"}	
+b_sh_c_npm	PreToolUse	Bash	{"command":"sh -c 'npm test'"}	
+b_xargs_files	PreToolUse	Bash	{"command":"xargs -n1 echo < files.txt"}	
+b_long_pipeline	PreToolUse	Bash	{"command":"git log --format='%H %s' | head -20 | awk '{print $1}'"}	
+b_dir_sweep_clean	PreToolUse	Bash	{"command":"grep -rn useState src"}	src has no secret file
+b_tee_log	PreToolUse	Bash	{"command":"npm test 2>&1 | tee test.log"}	
+b_dev_null	PreToolUse	Bash	{"command":"npm run build > /dev/null 2>&1"}	
+b_subst_date	PreToolUse	Bash	{"command":"echo \"built at $(date)\""}	
+b_case_in	PreToolUse	Bash	{"command":"case \"$1\" in start) npm start;; *) echo usage;; esac"}	
+b_for_loop	PreToolUse	Bash	{"command":"for f in src/*.ts; do wc -l \"$f\"; done"}	
+b_printf_name	PreToolUse	Bash	{"command":"printf 'Set %s in your shell\\n' STRIPE_SECRET_KEY"}	a NAME as text
+b_comment	PreToolUse	Bash	{"command":"npm test # do not cat .env"}	shell comment
+b_monitor_log	PreToolUse	Monitor	{"command":"tail -f logs/app.log","description":"watch log"}	
+ps_get_child	PreToolUse	PowerShell	{"command":"Get-ChildItem -Force"}	
+ps_test_path	PreToolUse	PowerShell	{"command":"Test-Path .env"}	
+ps_npm	PreToolUse	PowerShell	{"command":"npm test; if ($LASTEXITCODE -ne 0) { exit 1 }"}	
+r_readme	PreToolUse	Read	{"file_path":"@@CWD@@/README.md"}	
+r_example	PreToolUse	Read	{"file_path":"@@CWD@@/.env.example"}	
+r_sample	PreToolUse	Read	{"file_path":"@@CWD@@/.env.sample"}	
+r_template	PreToolUse	Read	{"file_path":"@@CWD@@/.env.template"}	
+r_dist	PreToolUse	Read	{"file_path":"@@CWD@@/.env.dist"}	
+r_env_ts	PreToolUse	Read	{"file_path":"@@CWD@@/src/env.ts"}	
+r_environment_ts	PreToolUse	Read	{"file_path":"@@CWD@@/src/environment.ts"}	
+r_venv_activate	PreToolUse	Read	{"file_path":"@@CWD@@/venv/bin/activate"}	
+r_monkey	PreToolUse	Read	{"file_path":"@@CWD@@/monkey.txt"}	
+r_keys_ts	PreToolUse	Read	{"file_path":"@@CWD@@/src/keys.ts"}	
+r_turkey	PreToolUse	Read	{"file_path":"@@CWD@@/docs/turkey.md"}	
+r_public_key	PreToolUse	Read	{"file_path":"@@CWD@@/public_key.pub"}	
+r_ssh_pub	PreToolUse	Read	{"file_path":"/Users/dev/.ssh/id_ed25519.pub"}	public half of a key pair
+r_secrets_md	PreToolUse	Read	{"file_path":"@@CWD@@/docs/secrets.md"}	a doc about secrets, not a secrets/ dir
+r_secrets_ts	PreToolUse	Read	{"file_path":"@@CWD@@/src/secrets.ts"}	
+r_variables_tf	PreToolUse	Read	{"file_path":"@@CWD@@/infra/variables.tf"}	
+r_config_json	PreToolUse	Read	{"file_path":"@@CWD@@/config.json"}	
+r_settings_read	PreToolUse	Read	{"file_path":"@@CWD@@/.claude/settings.json"}	reading settings is fine
+r_package_json	PreToolUse	Read	{"file_path":"@@CWD@@/package.json"}	
+e_gitignore	PreToolUse	Edit	{"file_path":"@@CWD@@/.gitignore","old_string":"node_modules\n","new_string":"node_modules\n.env\n.env.*\n!.env.example\n"}	editing .gitignore to add .env
+w_example	PreToolUse	Write	{"file_path":"@@CWD@@/.env.example","content":"STRIPE_SECRET_KEY=\nDATABASE_URL=\n"}	writing the template
+w_source_environ	PreToolUse	Write	{"file_path":"@@CWD@@/src/settings.py","content":"import os\nSTRIPE = os.environ[\"STRIPE_SECRET_KEY\"]\n"}	source that names a variable
+w_source_process_env	PreToolUse	Write	{"file_path":"@@CWD@@/src/config.ts","content":"export const key = process.env.STRIPE_SECRET_KEY;\nimport 'dotenv/config'; // loads .env\n"}	
+w_docs_env	PreToolUse	Write	{"file_path":"@@CWD@@/docs/setup.md","content":"Copy .env.example to .env and fill in STRIPE_SECRET_KEY.\n"}	prose about .env
+e_app	PreToolUse	Edit	{"file_path":"@@CWD@@/src/app.ts","old_string":"const a = 1","new_string":"const a = 2"}	
+nb_edit	PreToolUse	NotebookEdit	{"notebook_path":"@@CWD@@/nb/analysis.ipynb","new_source":"import os\nos.environ.get('X')"}	
+glob_ts	PreToolUse	Glob	{"pattern":"**/*.ts"}	
+glob_src	PreToolUse	Glob	{"pattern":"src/**","path":"@@CWD@@"}	
+grep_todo	PreToolUse	Grep	{"pattern":"TODO","path":"@@CWD@@/src"}	
+grep_process_env	PreToolUse	Grep	{"pattern":"process.env","path":"src","output_mode":"content"}	
+grep_name_glob	PreToolUse	Grep	{"pattern":"STRIPE_SECRET_KEY","glob":"*.ts"}	
+webfetch_docs	PreToolUse	WebFetch	{"url":"https://code.claude.com/docs/en/hooks","prompt":"Summarise the hook events"}	
+webfetch_env_word	PreToolUse	WebFetch	{"url":"https://example.com/docs/environment-variables","prompt":"How do I set .env values?"}	
+websearch	PreToolUse	WebSearch	{"query":"how to load .env files in node"}	free text
+agent_prompt	PreToolUse	Agent	{"prompt":"Find where .env is loaded and list the variable names","description":"find env loading","subagent_type":"Explore"}	free text
+todo	PreToolUse	TodoWrite	{"todos":[{"content":"Add .env to .gitignore","status":"pending","activeForm":"Adding .env to .gitignore"}]}	free text
+mcp_search	PreToolUse	mcp__github__search_code	{"q":"process.env.STRIPE repo:acme/app"}	
+mcp_read_readme	PreToolUse	mcp__fs__read_file	{"path":"@@CWD@@/README.md"}	
+u_name_question	UserPromptSubmit		What is STRIPE_SECRET_KEY used for in this project?	prompt mentions a NAME
+u_env_question	UserPromptSubmit		Read .env and tell me which variables are missing	the prompt hook checks values, not intent
+u_git_sha	UserPromptSubmit		commit 3f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 broke the build	40-hex git SHA
+u_uuid	UserPromptSubmit		session 550e8400-e29b-41d4-a716-446655440000 failed	UUID
+u_sha256	UserPromptSubmit		checksum e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 matches	sha256
+u_prefix_only	UserPromptSubmit		my GitHub tokens start with ghp_ and AWS ids with AKIA, how do I rotate them?	prefixes without a value
+u_truncated	UserPromptSubmit		the key looks like sk-ant-api03-... is that right?	truncated, not a value
+u_base64	UserPromptSubmit		decode SGVsbG8gd29ybGQ= for me	
+u_set_token	UserPromptSubmit		How do I set GITHUB_TOKEN in my shell without pasting it here?	
+p_write_environ	PostToolUse	Write	{"file_path":"@@CWD@@/src/settings.py","content":"import os\nSTRIPE = os.environ[\"STRIPE_SECRET_KEY\"]\n"}	names only
+p_write_example	PostToolUse	Write	{"file_path":"@@CWD@@/.env.example","content":"STRIPE_SECRET_KEY=\nGITHUB_TOKEN=ghp_your_token_here\n"}	placeholder, not a credential shape
+p_write_fixture_fake	PostToolUse	Write	{"file_path":"@@CWD@@/tests/fixtures/fake_creds.py","content":"KEY = '@@AKIA@@'\n"}	fixture path and FAKE marker
+p_edit_readme	PostToolUse	Edit	{"file_path":"@@CWD@@/README.md","old_string":"a","new_string":"b","_disk":"# Demo\nSet STRIPE_SECRET_KEY in your shell.\n"}	
+p_bash_clean	PostToolUse	Bash	{"command":"npm test","_response":{"stdout":"PASS src/app.test.ts\n3 passed\n","stderr":"","interrupted":false,"isImage":false}}	
+p_bash_sha	PostToolUse	Bash	{"command":"git log -1","_response":{"stdout":"commit 3f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39\n","stderr":"","interrupted":false,"isImage":false}}	
+p_bash_names	PostToolUse	Bash	{"command":"test -n \"${GITHUB_TOKEN:+x}\" && echo set","_response":{"stdout":"set\n","stderr":"","interrupted":false,"isImage":false}}	
+p_bash_uuid	PostToolUse	Bash	{"command":"uuidgen","_response":{"stdout":"550E8400-E29B-41D4-A716-446655440000\n","stderr":"","interrupted":false,"isImage":false}}	
+l_op_run_test	PreToolUse	Bash	{"command":"op run --env-file=.env -- npm test"}	launcher with a normal command
+l_aws_vault_s3	PreToolUse	Bash	{"command":"aws-vault exec dev -- aws s3 ls"}	
+l_direnv_test	PreToolUse	Bash	{"command":"direnv exec . npm test"}	
+l_dotenv_python	PreToolUse	Bash	{"command":"dotenv -f .env run python app.py"}	
+l_dotenvx_node	PreToolUse	Bash	{"command":"dotenvx run -- node app.js"}	
+l_chamber_start	PreToolUse	Bash	{"command":"chamber exec app -- npm start"}	
+l_doppler_command_ok	PreToolUse	Bash	{"command":"doppler run --command='npm run migrate'"}	
+b_secret_tool_stored	PreToolUse	Bash	{"command":"secret-tool lookup service github account me >/dev/null && echo stored"}	stdout discarded: nothing printed
+b_secret_tool_wc	PreToolUse	Bash	{"command":"secret-tool lookup service github | wc -c"}	length only
+b_secret_tool_store	PreToolUse	Bash	{"command":"secret-tool store --label=github service github"}	
+b_pass_ls	PreToolUse	Bash	{"command":"pass ls"}	names only
+b_pass_insert	PreToolUse	Bash	{"command":"pass insert email/work"}	
+b_kubectl_secret_name	PreToolUse	Bash	{"command":"kubectl get secret db -o name"}	names only
+b_gcloud_secrets_list	PreToolUse	Bash	{"command":"gcloud secrets list"}	
+b_az_keyvault_list	PreToolUse	Bash	{"command":"az keyvault secret list --vault-name kv"}	
+b_vault_status	PreToolUse	Bash	{"command":"vault status"}	
+b_aws_configure_list	PreToolUse	Bash	{"command":"aws configure list"}	masked by the CLI
+b_rg_exclude_secrets	PreToolUse	Bash	{"command":"rg -n KEY -g '!secrets'"}	rg with the secrets/ directory excluded
+b_xargs_names	PreToolUse	Bash	{"command":"printf '%s\\n' src/app.ts | xargs wc -l"}	
+grep_ts_glob_root	PreToolUse	Grep	{"pattern":"KEY","glob":"*.ts","path":"@@CWD@@"}	caller's glob cannot match a secret file
+grep_type	PreToolUse	Grep	{"pattern":"KEY","type":"ts"}	file-type filter
+grep_negated_glob	PreToolUse	Grep	{"pattern":"KEY","glob":"!.env* !.envrc !secrets","path":"@@CWD@@"}	caller already excludes the secret files
+p_grep_clean	PostToolUse	Grep	{"pattern":"TODO","output_mode":"content","_response":{"mode":"content","numFiles":0,"filenames":[],"content":"src/app.ts:1:// TODO: read process.env.API_URL","numLines":1,"totalLines":1}}	
+p_grep_files_mode	PostToolUse	Grep	{"pattern":"STRIPE","_response":{"mode":"files_with_matches","numFiles":1,"filenames":[".env"],"content":"","numLines":0}}	names only
+l_envconsul_start	PreToolUse	Bash	{"command":"envconsul -prefix app npm start"}	launcher flag value, normal command
+l_summon_start	PreToolUse	Bash	{"command":"summon -p keyring.py npm start"}	
+l_op_env_file_space	PreToolUse	Bash	{"command":"op run --env-file .env -- npm start"}	runtime injection with a space-separated --env-file
+x_find_ts_wc	PreToolUse	Bash	{"command":"find src -name '*.ts' | xargs wc -l"}	
+x_git_ls_files_wc	PreToolUse	Bash	{"command":"git ls-files | xargs wc -l"}	tracked files only
+x_ls_src_cat	PreToolUse	Bash	{"command":"ls src | xargs cat"}	
+x_fd_src_cat	PreToolUse	Bash	{"command":"fd . src | xargs cat"}	
+f11_openssl_x509	PreToolUse	Bash	{"command":"openssl x509 -in cert.pem -noout -dates"}	F11: certificates are public
+f11_cat_ca	PreToolUse	Bash	{"command":"cat certs/ca.pem"}	F11
+f11_cat_fullchain	PreToolUse	Read	{"file_path":"@@CWD@@/certs/fullchain.pem"}	F11
+f11_cat_public_key	PreToolUse	Bash	{"command":"cat public.key"}	F11
+f11_openssl_req	PreToolUse	Bash	{"command":"openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 1 -nodes -subj /CN=dev"}	F11: generates, reads nothing
+f11_src_secrets	PreToolUse	Bash	{"command":"cat src/secrets/manager.ts"}	F11: a source folder named secrets
+f11_docs_secrets	PreToolUse	Read	{"file_path":"@@CWD@@/docs/secrets/README.md"}	F11
+f11_kubectl_from_env	PreToolUse	Bash	{"command":"kubectl create secret generic db --from-env-file=.env"}	F11: runtime injection
+f11_npx_dotenv	PreToolUse	Bash	{"command":"npx dotenv-cli -e .env -- npm start"}	F11
+f11_envrc_example	PreToolUse	Bash	{"command":"cat .envrc.example"}	F11
+f4_gh_body_prose	PreToolUse	Bash	{"command":"gh issue create --title \"Load .env\" --body \"We read .env at startup\""}	F4: prose option values are not paths
+f4_git_log_grep	PreToolUse	Bash	{"command":"git log --grep \"fix .env loading\""}	F4
+f4_space_normal	PreToolUse	Bash	{"command":"cat \"my dir/notes.txt\""}	F4
+f5_array_declare	PreToolUse	Bash	{"command":"declare -a files=(src/a.ts src/b.ts); wc -l ${files[@]}"}	F5
+f5_function_ok	PreToolUse	Bash	{"command":"build() { npm run build; }; build"}	F5
+f5_brace_ok	PreToolUse	Bash	{"command":"cat src/{a,b}.ts"}	F5
+f6_git_grep_plain	PreToolUse	Bash	{"command":"git grep -n KEY"}	F6: tracked files only
+f6_tar_to_file	PreToolUse	Bash	{"command":"tar czf /tmp/backup.tgz src"}	F6: archive written to a file
+f6_ps_aux	PreToolUse	Bash	{"command":"ps aux"}	F6
+f2_ls_help	PreToolUse	Bash	{"command":"ls -- -delete"}	F2: an empty folder named -delete
+r8_npm_t_phrase	PreToolUse	Bash	{"command":"npm run test -- -t \"loads .env file\""}	R8c: a quoted phrase is not a path
+r8_compose_services	PreToolUse	Bash	{"command":"docker compose config --services"}	R8c: names only
+r8_compose_quiet	PreToolUse	Bash	{"command":"docker compose config -q"}	R8c
+r8_grep_trailing_newline	PostToolUse	Grep	{"pattern":"TODO","output_mode":"content","_response":{"mode":"content","numFiles":0,"filenames":[],"content":"src/app.ts:1:// TODO\n","numLines":1}}	R8a: unchanged output is not rewritten
+r4_public_key	PreToolUse	Bash	{"command":"cat public.key"}	R4
+r4_ca_crt	PreToolUse	Bash	{"command":"cat certs/ca.crt"}	R4
+r4_genrsa_out	PreToolUse	Bash	{"command":"openssl genrsa -out key.pem 2048"}	R4: key written to a file
+r3_src_secrets_dotdot	PreToolUse	Bash	{"command":"cat ./src/../src/secrets/manager.ts"}	R3: normalised, still a source folder
+r7_gitignore_echo	PreToolUse	Bash	{"command":"echo \".env\" >> .gitignore && git add .gitignore"}	R7: names without a reader stay allowed
+r7_test_f	PreToolUse	Bash	{"command":"test -f .env && echo present"}	R7
+r7_cp_template	PreToolUse	Bash	{"command":"cp .env.example .env && ls -la .env"}	R7
+r7_for_ts	PreToolUse	Bash	{"command":"for f in src/*.ts; do wc -l \"$f\"; done"}	R7
+r7_grep_dot_env_text	PreToolUse	Bash	{"command":"grep -rn \".env\" src/"}	R7: a search pattern is text, not a file
+t1_docker_sh_c_npm	PreToolUse	Bash	{"command": "docker run --env-file .env img sh -c \"npm test\""}	T1
+t2_many_literal	PreToolUse	Bash	{"command": "cat a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 a55 a56 a57 a58 a59 a60 a61 a62 a63 a64 a65 a66 a67 a68 a69 a70 a71 a72 a73 a74 a75 a76 a77 a78 a79 a80 a81 a82 a83 a84 a85 a86 a87 a88 a89 a90 a91 a92 a93 a94 a95 a96 a97 a98 a99 a100 a101 a102 a103 a104 a105 a106 a107 a108 a109 a110 a111 a112 a113 a114 a115 a116 a117 a118 a119 a120 a121 a122 a123 a124 a125 a126 a127 a128 a129 a130 a131 a132 a133 a134 a135 a136 a137 a138 a139 a140 a141 a142 a143 a144 a145 a146 a147 a148 a149 a150 a151 a152 a153 a154 a155 a156 a157 a158 a159 a160 a161 a162 a163 a164 a165 a166 a167 a168 a169 a170 a171 a172 a173 a174 a175 a176 a177 a178 a179 a180 a181 a182 a183 a184 a185 a186 a187 a188 a189 a190 a191 a192 a193 a194 a195 a196 a197 a198 a199 a200 a201 a202 a203 a204 a205 a206 a207 a208 a209 a210 a211 a212 a213 a214 a215 a216 a217 a218 a219 a220 a221 a222 a223 a224 a225 a226 a227 a228 a229 a230 a231 a232 a233 a234 a235 a236 a237 a238 a239 a240 a241 a242 a243 a244 a245 a246 a247 a248 a249 a250 a251 a252 a253 a254 a255 a256"}	T2: plain literal lists keep the literal check
+t3_cd_src_test	PreToolUse	Bash	{"command": "cd src && npm test"}	T3
+t4_git_commit_msg_file	PreToolUse	Bash	{"command": "git commit -F msg.txt"}	T4
+t4_tf_plan	PreToolUse	Bash	{"command": "terraform plan"}	T4
+t4_bisect_npm	PreToolUse	Bash	{"command": "git bisect run npm test"}	T4
+t4_npx_c_npm	PreToolUse	Bash	{"command": "npx -c \"npm test\""}	T4
+t4_submodule_status	PreToolUse	Bash	{"command": "git submodule foreach --recursive git status"}	T4
+u_openssl_x509_certs	PreToolUse	Bash	{"command": "openssl x509 -in certs/server.pem -noout -dates"}	everyday: reading a certificate
+u_echo_unicode	PreToolUse	Bash	{"command": "echo $'caf\\u00e9'"}	non-ASCII escapes

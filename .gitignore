@@ -1,0 +1,31 @@
+# Secrets: never commit these
+.env
+.env.*
+# ...except committed templates that hold names and placeholder values only
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+secrets/
+
+# Claude Code per-user settings
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Written by `claude plugin eval`
+plugin-evals/results/
+
+# Editors, OS
+.idea/
+.vscode/
+.DS_Store

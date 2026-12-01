@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "alexaiarchitect-secret-guard": {
+      "source": {
+        "source": "github",
+        "repo": "alexaiarchitect/secret-guard"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "secret-guard@alexaiarchitect-secret-guard": true
+  }
+}

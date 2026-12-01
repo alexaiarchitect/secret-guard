@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "payments": {
+      "command": "npx",
+      "args": ["-y", "example-payments-mcp"],
+      "env": {
+        "PAYMENTS_API_KEY": "__RUNTIME_SECRET__",
+        "LOG_LEVEL_TOKEN_REF": "${LOG_TOKEN}"
+      }
+    }
+  }
+}

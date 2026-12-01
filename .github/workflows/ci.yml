@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test
+    permissions:
+      contents: read
+    uses: alexaiarchitect/plugin-ci/.github/workflows/plugin-test.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+    with:
+      plugin-path: .
+      test-command: python3 -m pytest tests -q
+
+  lint:
+    name: Lint
+    permissions:
+      contents: read
+    uses: alexaiarchitect/plugin-ci/.github/workflows/lint.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+
+  skill-scan:
+    name: Skill scan
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: alexaiarchitect/plugin-ci/.github/workflows/skill-scan.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+    with:
+      skillspector: true
+
+  secret-scan:
+    name: Secret scan
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: alexaiarchitect/plugin-ci/.github/workflows/secret-scan.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0

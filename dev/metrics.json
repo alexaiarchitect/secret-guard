@@ -1,0 +1,27 @@
+{
+  "schema": "secret-guard.metrics/1",
+  "date": "2026-12-01",
+  "parser": "jq",
+  "bash": "3.2.57(1)-release",
+  "platform": "darwin-arm64",
+  "must_block": {
+    "count": 433,
+    "blocked": 433,
+    "block_rate": 1.0
+  },
+  "must_pass": {
+    "count": 272,
+    "blocked": 0,
+    "false_positive_rate": 0.0
+  },
+  "known_gaps": {
+    "count": 32,
+    "now_blocked": 0
+  },
+  "latency_ms": {
+    "runs": 40,
+    "command": "npm test && git status --short",
+    "mean": 41.7,
+    "p95": 43.5
+  }
+}
