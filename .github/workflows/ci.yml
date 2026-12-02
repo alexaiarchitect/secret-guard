@@ -19,7 +19,7 @@ jobs:
     name: Test
     permissions:
       contents: read
-    uses: alexaiarchitect/plugin-ci/.github/workflows/plugin-test.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+    uses: alexaiarchitect/plugin-ci/.github/workflows/plugin-test.yml@62683bacbbe281c36635983bb10d11e2f35cae6c # v0.2.0
     with:
       plugin-path: .
       test-command: python3 -m pytest tests -q
@@ -28,7 +28,7 @@ jobs:
     name: Lint
     permissions:
       contents: read
-    uses: alexaiarchitect/plugin-ci/.github/workflows/lint.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+    uses: alexaiarchitect/plugin-ci/.github/workflows/lint.yml@62683bacbbe281c36635983bb10d11e2f35cae6c # v0.2.0
 
   skill-scan:
     name: Skill scan
@@ -36,7 +36,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: alexaiarchitect/plugin-ci/.github/workflows/skill-scan.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+    uses: alexaiarchitect/plugin-ci/.github/workflows/skill-scan.yml@62683bacbbe281c36635983bb10d11e2f35cae6c # v0.2.0
     with:
       skillspector: true
 
@@ -46,4 +46,4 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: alexaiarchitect/plugin-ci/.github/workflows/secret-scan.yml@5d936d38989abed111bbcdf7fedeb6d2a81cf83b # v0.1.0
+    uses: alexaiarchitect/plugin-ci/.github/workflows/secret-scan.yml@62683bacbbe281c36635983bb10d11e2f35cae6c # v0.2.0

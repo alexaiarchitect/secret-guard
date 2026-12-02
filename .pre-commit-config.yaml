@@ -1,5 +1,5 @@
 # pre-commit config for a Claude Code plugin repo, stamped from
-# alexaiarchitect/plugin-ci templates/pre-commit-config.yaml (v0.1.0).
+# alexaiarchitect/plugin-ci templates/pre-commit-config.yaml (v0.2.0).
 # pre-commit has no remote config include, so this file is copied; Dependabot
 # (package-ecosystem: pre-commit) keeps the revs current.
 #
@@ -84,7 +84,7 @@ repos:
         always_run: true
 
   - repo: https://github.com/alexaiarchitect/plugin-ci
-    rev: 5d936d38989abed111bbcdf7fedeb6d2a81cf83b # frozen: v0.1.0
+    rev: 62683bacbbe281c36635983bb10d11e2f35cae6c # frozen: v0.2.0
     hooks:
       - id: plugin-validate
       - id: plugin-pytest

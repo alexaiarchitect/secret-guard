@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- CI and the shared pre-commit hooks use `alexaiarchitect/plugin-ci` v0.2.0 (was v0.1.0).
+
 ## [0.1.0] - 2026-12-01
 
 First release: enforce, set up, audit and guide. Requires Claude Code 2.1.323 or later.
