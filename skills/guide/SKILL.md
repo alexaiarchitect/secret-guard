@@ -1,20 +1,21 @@
 ---
 name: guide
 description: >-
-  Teaches the names-not-values habit for secrets in Claude Code: how to ask
-  for things without exposing a value (presence and length checks), what the
-  secret-guard hook blocks and what to do instead, and how to keep a token out
-  of files and output with the macOS Keychain or Linux secret-tool wrappers,
+  Teaches the names-not-values habit for secrets in Claude Code: asking
+  without exposing a value (presence and length checks), what the
+  secret-guard hook blocks and what to do instead, and keeping a token out of
+  files and output with macOS Keychain or Linux secret-tool wrappers,
   short-lived cloud logins (aws sso login, gcloud auth, az login), GitHub
-  Actions OIDC instead of stored cloud keys, runtime injection (op run,
-  doppler run, --env-file), ${VAR} references in .mcp.json, and what to do
-  after a secret reached a session. Use when the user asks "how should I store
-  this token", "how do I give Claude my API key", "why was my command
-  blocked", "how do I use secrets in CI", "I pasted a key, what now", or
-  wants a token available without putting it in .env. Don't use to change
-  settings (use /secret-guard:setup), to check what is configured (use
+  Actions OIDC, runtime injection (op run, doppler run, --env-file), ${VAR}
+  references in .mcp.json, what a cloned repository, plugin or skill runs
+  before trust, and what to do after a secret reached a session. Use when the
+  user asks "how should I store this token", "how do I give Claude my API
+  key", "why was my command blocked", "how do I use secrets in CI", "I pasted
+  a key, what now", "is it safe to run claude -p on this repo", or wants a
+  token available without putting it in .env. Don't use to change settings
+  (use /secret-guard:setup), to check what is configured (use
   /secret-guard:audit), or to read, print, test or "verify" a secret's value.
-argument-hint: "[topic: keychain | libsecret | cloud | ci | injection | mcp | blocked | leaked]"
+argument-hint: "[topic: keychain | libsecret | cloud | ci | injection | mcp | untrusted | blocked | leaked]"
 allowed-tools: Read, Grep, Glob, AskUserQuestion
 license: Apache-2.0
 ---
@@ -51,7 +52,8 @@ the model, and only rotating it undoes that.
    `AskUserQuestion` which of these applies (one question, these options):
    a command was blocked; a token for a CLI or API on this machine; cloud
    credentials; secrets in CI; an app that needs secrets at run time; an MCP
-   server that needs a token; a secret was exposed.
+   server that needs a token; a repository, plugin or skill someone else
+   wrote; a secret was exposed.
 2. **Read the matching reference** from the table below before answering. Do
    not answer from memory: the references hold the checked flags and the hook's
    real behaviour.
@@ -78,6 +80,7 @@ the model, and only rotating it undoes that.
 | cloud deploys from GitHub Actions without stored secrets | [ci-oidc.md](references/ci-oidc.md) |
 | an app or command that needs secrets at run time | [runtime-injection.md](references/runtime-injection.md) |
 | an MCP server that needs a token | [mcp-config.md](references/mcp-config.md) |
+| to open, run `claude -p` on, or install a repository, plugin or skill someone else wrote | [untrusted-repos.md](references/untrusted-repos.md) |
 | to recover after a secret reached a session or a commit | [incident-response.md](references/incident-response.md) |
 
 ## What the hook blocks, in one table

@@ -80,7 +80,7 @@ path:%B%[A-Za-z0-9_-]+\.env$
 %B%[A-Za-z0-9_.*?-]*\.tfstate(\.backup)?%E%
 
 # process environments
-/proc/[^/]+/environ
+/proc/[^/]+/(task/[^/]+/)?environ
 
 # secrets mounted by Docker (secrets:) and Kubernetes (service account tokens, mounted Secret volumes)
 ^/(var/)?run/secrets/

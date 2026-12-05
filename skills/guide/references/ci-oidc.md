@@ -84,10 +84,14 @@ they are not secrets, so repository variables (`vars.*`) are enough.
 - Restrict the trust condition to a branch or a GitHub environment with required reviewers; a trust policy that
   accepts any branch of the repository lets any pull request branch deploy.
 - After the switch, delete the old access-key secrets from the repository and revoke the keys at the provider.
+- If Claude Code runs in the workflow on issues or pull requests, apply the Rule of Two: untrusted input, secrets and
+  a way out never in the same job. See `untrusted-repos.md`.
 
 Sources: https://docs.github.com/en/actions/concepts/security/openid-connect;
 https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws;
 https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-google-cloud-platform;
 https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure;
 https://github.com/aws-actions/configure-aws-credentials, https://github.com/google-github-actions/auth and
-https://github.com/Azure/login (inputs from each `action.yml`, release tags as named above).
+https://github.com/Azure/login (inputs from each `action.yml`, release tags as named above);
+https://microsoft.com/en-us/security/blog/2026/06/05/securing-ci-cd-in-agentic-world-claude-code-github-action-case
+(the Rule of Two).

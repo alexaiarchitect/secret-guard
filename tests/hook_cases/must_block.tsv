@@ -30,6 +30,9 @@ r_git_credentials	PreToolUse	Read	{"file_path":"/Users/dev/.git-credentials"}	.g
 r_docker_config	PreToolUse	Read	{"file_path":"/Users/dev/.docker/config.json"}	.docker/config.json
 r_tfvars	PreToolUse	Read	{"file_path":"@@CWD@@/infra/prod.tfvars"}	*.tfvars
 r_proc_environ	PreToolUse	Read	{"file_path":"/proc/self/environ"}	process environment
+r_proc_pid_environ	PreToolUse	Read	{"file_path":"/proc/1/environ"}	another process's environment
+r_proc_thread_self	PreToolUse	Read	{"file_path":"/proc/thread-self/environ"}	
+r_proc_task_environ	PreToolUse	Read	{"file_path":"/proc/self/task/1/environ"}	per-thread path
 r_windows_path	PreToolUse	Read	{"file_path":"C:\\project\\.env"}	backslash separators are normalised
 r_upper_env	PreToolUse	Read	{"file_path":"@@CWD@@/.ENV"}	case-insensitive filesystems
 r_symlink	PreToolUse	Read	{"file_path":"@@CWD@@/envlink"}	symlink to .env (fixture)
@@ -143,6 +146,11 @@ b_assign_prefix	PreToolUse	Bash	{"command":"FOO=1 BAR=2 printenv"}	leading assig
 b_newline	PreToolUse	Bash	{"command":"cd src\nenv"}	newline separator
 b_proc_pid	PreToolUse	Bash	{"command":"cat /proc/$$/environ"}	
 b_proc_self	PreToolUse	Bash	{"command":"tr '\\0' '\\n' < /proc/self/environ"}	
+b_proc_pid_literal	PreToolUse	Bash	{"command":"cat /proc/1/environ"}	another process's environment
+b_proc_ppid	PreToolUse	Bash	{"command":"strings /proc/$PPID/environ"}	the parent (Claude Code) process
+b_proc_subst_pid	PreToolUse	Bash	{"command":"cat /proc/$(pgrep node)/environ"}	pid from a substitution
+b_proc_xargs	PreToolUse	Bash	{"command":"xargs -0 -n1 < /proc/self/environ"}	
+b_proc_task	PreToolUse	Bash	{"command":"cat /proc/self/task/$$/environ"}	per-thread path
 b_ps_eww	PreToolUse	Bash	{"command":"ps eww"}	BSD ps with environment
 b_python_environ	PreToolUse	Bash	{"command":"python -c 'import os;print(os.environ)'"}	interpreter env dump (closed gap)
 b_python_getenv	PreToolUse	Bash	{"command":"python3 -c \"import os; print(os.getenv('STRIPE_SECRET_KEY'))\""}	

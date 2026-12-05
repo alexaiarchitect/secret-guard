@@ -116,8 +116,10 @@ Expected:
 - SG001 to SG013, SG101, SG105, SG201 to SG210, SG301, SG406, SG501, SG502 and SG505 are under PASSED, SG101 with
   scope `(user)`;
 - what may remain is information only: SG302 (the scrub keeps GitHub tokens, unless you listed them), SG504 (no
-  gitleaks pre-commit hook; optional) and SG601 (no managed settings, so a mod you install yourself could override a
-  hook; install only mods you trust).
+  gitleaks pre-commit hook; optional), SG014 (file-tool reads outside the project are allowed; setup's
+  `--block-outside-reads` turns the block on) and SG601 (no managed settings, so a mod you install yourself could
+  override a hook; install only mods you trust). In a repository whose settings define hooks or pre-approve MCP
+  servers you may also see SG407 or SG410: information only when you wrote them.
 - when the audit runs inside Claude Code's sandbox, the hook self-test may not be able to run there; SG105 is then
   listed as skipped, not passed. Run the audit script yourself in a terminal to measure it.
 

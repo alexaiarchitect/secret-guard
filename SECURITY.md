@@ -49,7 +49,12 @@ of the test suite (`tests/hook_cases/known_gaps.tsv`) are known and accepted, fo
   path after a non-literal `cd`, nested `secrets/` folders, certificate-style file names, the Grep tool's `type`
   filter);
 - secret-printing tools that are not on the printer list yet (still worth reporting, as an ordinary issue);
-- running Claude Code with `--safe-mode` or `--bare`, which do not load plugin hooks;
+- running Claude Code with `--safe-mode` or `--bare`, which do not run the hooks of plugins you installed yourself
+  (the documentation says a plugin force-enabled in managed settings keeps its hooks in `--safe-mode` from Claude
+  Code 2.1.326);
+- hooks, `env` entries, credential helpers and MCP servers that a repository's own settings define, which Claude Code
+  runs outside any tool call (the audit reports them as SG407 to SG410), and another plugin's hooks;
+- output captured by OpenTelemetry before the PostToolUse hook runs;
 - a user-installed mod overriding a hook's decision on a machine without managed settings;
 - anything the Claude Code sandbox and permission deny rules are documented to cover but the hooks alone do not.
 
@@ -62,4 +67,4 @@ There is no bug bounty.
 
 ## Supported versions
 
-Only the latest release receives security fixes. v0.1.0 has not been released yet.
+Only the latest release receives security fixes.

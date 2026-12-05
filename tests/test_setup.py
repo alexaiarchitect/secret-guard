@@ -324,10 +324,23 @@ def random_settings(rng: random.Random) -> dict:
         if key == "permissions":
             perms = {}
             for kind in rng.sample(
-                ["allow", "deny", "ask", "defaultMode", "additionalDirectories", "x-unknown"], rng.randint(0, 6)
+                [
+                    "allow",
+                    "deny",
+                    "ask",
+                    "defaultMode",
+                    "additionalDirectories",
+                    "x-unknown",
+                    cat.BLOCK_OUTSIDE_READS,
+                ],
+                rng.randint(0, 7),
             ):
                 if kind in ("allow", "deny", "ask"):
                     perms[kind] = _rand_list(rng, RULE_POOL)
+                elif kind == cat.BLOCK_OUTSIDE_READS:
+                    value = rng.choice(TRI)
+                    if value != "absent":
+                        perms[kind] = value
                 else:
                     perms[kind] = rng.choice(UNKNOWN_VALUES)
             data[key] = perms
@@ -381,8 +394,13 @@ def assert_add_only(before: dict, after: dict) -> None:
         new = aperms.get(kind) or []
         assert new[: len(old)] == old, f"an existing {kind} rule moved or vanished"
     assert aperms.get("allow") == bperms.get("allow"), "allow rules must never change"
+    for key, strict in cat.PERMISSION_STRICT_BOOLEANS:
+        if bperms.get(key) is strict:
+            assert aperms.get(key) is strict, f"permissions.{key} was weakened"
+        if key in bperms and not isinstance(bperms[key], bool):
+            assert aperms[key] == bperms[key], "a non-boolean value was rewritten"
     for key, value in bperms.items():
-        if key not in ("deny", "ask"):
+        if key not in ("deny", "ask") and key not in dict(cat.PERMISSION_STRICT_BOOLEANS):
             assert aperms[key] == value
     bsand = before.get("sandbox") or {}
     asand = after.get("sandbox") or {}
@@ -411,7 +429,11 @@ def test_add_only_property_over_random_settings():
         additions = rng.choice(
             [
                 cat.project_additions(),
-                cat.user_additions(random_env_specs(rng), _rand_list(rng, ["api.github.com", "pypi.org"])),
+                cat.user_additions(
+                    random_env_specs(rng),
+                    _rand_list(rng, ["api.github.com", "pypi.org"]),
+                    block_outside_reads=rng.random() < 0.5,
+                ),
                 cat.managed_settings(),
             ]
         )
@@ -673,7 +695,9 @@ def test_no_existing_value_ever_reaches_setup_output(dirs, target):
     (home / ".claude").mkdir()
     path = (project if target == "project" else home) / ".claude" / "settings.json"
     extra = (
-        ("--home", str(home), "--env-var", "GITHUB_TOKEN", "--allow-domain", "example.org") if target == "user" else ()
+        ("--home", str(home), "--env-var", "GITHUB_TOKEN", "--allow-domain", "example.org", "--block-outside-reads")
+        if target == "user"
+        else ()
     )
     for _ in range(12):
         data = marked_settings(rng, mark)
@@ -783,3 +807,96 @@ def test_backups_are_gitignored_and_announced(dirs):
     payload = json.loads(kit.audit(project, home, managed, "--json").stdout)
     finding = next(f for f in payload["findings"] if f["id"] == "SG505")
     assert finding["existing"] and finding["existing"][0].startswith(".claude/settings.json.bak-")
+
+
+# -- 0.2.0: /proc deny rule and blockReadsOutsideWorkingDirectories ------------------------------------
+
+
+def test_proc_environ_rule_is_in_every_target():
+    rule = "Read(//proc/**/environ)"
+    assert rule in cat.project_additions()["permissions"]["deny"]
+    assert rule in cat.user_additions()["permissions"]["deny"]
+    assert rule in cat.managed_settings()["permissions"]["deny"]
+    for name in ("project-settings.json", "user-settings.json", "managed-settings.json"):
+        assert rule in (kit.ROOT / "templates" / name).read_text(encoding="utf-8"), name
+
+
+def test_block_outside_reads_is_opt_in_and_only_in_user_and_managed():
+    key = cat.BLOCK_OUTSIDE_READS
+    assert key not in cat.project_additions()["permissions"]
+    assert key not in cat.user_additions()["permissions"]
+    assert cat.user_additions(block_outside_reads=True)["permissions"][key] is True
+    assert cat.managed_settings()["permissions"][key] is True
+    assert key not in json.loads((kit.ROOT / "templates" / "user-settings.json").read_text())["permissions"]
+
+
+def test_block_outside_reads_user_target(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    path = home / ".claude" / "settings.json"
+    dry = kit.setup(project, "--target", "user", "--home", home, "--block-outside-reads")
+    assert dry.returncode == 0, dry.stderr
+    assert "+ permissions.blockReadsOutsideWorkingDirectories: true" in dry.stdout
+    assert not path.exists()
+    assert kit.setup(project, "--target", "user", "--home", home, "--block-outside-reads", "--apply").returncode == 0
+    assert json.loads(path.read_text())["permissions"][cat.BLOCK_OUTSIDE_READS] is True
+    again = setup_json(project, "--target", "user", "--home", home, "--block-outside-reads")
+    assert again["files"][0]["changed"] is False
+    _, payload = (lambda p: (p, json.loads(p.stdout)))(kit.audit(project, home, tmp / "managed", "--json"))
+    assert any(p["id"] == "SG014" and p["scopes"] == ["user"] for p in payload["passed"])
+
+
+def test_without_the_flag_the_user_target_only_mentions_it(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    out = setup_json(project, "--target", "user", "--home", home)
+    assert all(c["path"] != "permissions." + cat.BLOCK_OUTSIDE_READS for c in out["files"][0]["changes"])
+    assert any("--block-outside-reads" in n for n in out["notes"])
+
+
+@pytest.mark.parametrize("existing, expected_op", [(False, "tighten"), (True, None)])
+def test_block_outside_reads_tightens_false_and_keeps_true(existing, expected_op):
+    before = {"permissions": {cat.BLOCK_OUTSIDE_READS: existing}}
+    after, changes = merge_settings(before, cat.user_additions(block_outside_reads=True))
+    assert after["permissions"][cat.BLOCK_OUTSIDE_READS] is True
+    ops = [c["op"] for c in changes if c["path"] == "permissions." + cat.BLOCK_OUTSIDE_READS]
+    assert ops == ([expected_op] if expected_op else [])
+
+
+def test_a_non_boolean_block_outside_reads_is_left_with_a_warning(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (home / ".claude").mkdir()
+    path = home / ".claude" / "settings.json"
+    mark = marker("blk")
+    path.write_text(json.dumps({"permissions": {cat.BLOCK_OUTSIDE_READS: mark}}))
+    proc = kit.setup(project, "--target", "user", "--home", home, "--block-outside-reads", "--apply")
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(path.read_text())["permissions"][cat.BLOCK_OUTSIDE_READS] == mark
+    assert "is not a boolean" in proc.stdout
+    assert "MRK" not in all_output(proc)
+
+
+@pytest.mark.parametrize("target", ["project", "managed"])
+def test_block_outside_reads_is_refused_for_other_targets(dirs, target):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    proc = kit.setup(project, "--target", target, "--block-outside-reads")
+    assert proc.returncode == 2 and "--target user only" in proc.stderr
+
+
+def test_rerun_command_keeps_the_flag(dirs, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sg_setup", str(kit.SETUP))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Args:
+        target = "user"
+        env_var = []
+        allow_domain = []
+        home = None
+        block_outside_reads = True
+
+    assert "--block-outside-reads --apply" in module.rerun_command(Args, dirs[0])

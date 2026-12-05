@@ -60,7 +60,14 @@ let Claude find them in the code that reads them.
 
 MCP server configurations take `${VAR}` references instead of literal tokens; see `mcp-config.md`.
 
-Sources: https://developer.1password.com/docs/cli/reference/commands/run/ (now served at
+## In cloud sessions
+
+An Anthropic-hosted cloud environment's environment variables can be read by anyone who uses the environment. For an
+API key, store a network secret instead: the agent proxy adds it to requests for the hosts you list after they leave
+the session's VM, so the key never enters the session.
+
+Sources: https://code.claude.com/docs/en/cloud-environments ("Add network secrets", 2026-12-05);
+https://developer.1password.com/docs/cli/reference/commands/run/ (now served at
 https://www.1password.dev/cli/reference/commands/run); https://docs.doppler.com/docs/cli;
 https://nodejs.org/api/cli.html (`--env-file`); https://docs.docker.com/reference/cli/docker/container/run/
 (`--env-file`); tests/hook_cases/must_pass.tsv (`b_op_run`, `b_doppler_run`), known_gaps.tsv and hooks/patterns/env-dump.txt in this

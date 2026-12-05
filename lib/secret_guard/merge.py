@@ -14,6 +14,9 @@ removes a user's rule or loosens a mode"):
   with a warning when its mode is neither `deny` nor `mask`.
 - `sandbox.network.allowedDomains`: user-supplied domains are appended.
   `tlsTerminate` is added only when absent.
+- `permissions.blockReadsOutsideWorkingDirectories` (only when asked for) is
+  set to true when absent or false; a non-boolean value is left alone, with a
+  warning.
 - Every other key, known or unknown, keeps its value and its position.
 
 The preview never prints a value that was already in the file: only key
@@ -26,7 +29,7 @@ from __future__ import annotations
 import copy
 import json
 
-from .catalogue import GITIGNORE_HEADER, GITIGNORE_PROBES, SANDBOX_STRICT_BOOLEANS
+from .catalogue import GITIGNORE_HEADER, GITIGNORE_PROBES, PERMISSION_STRICT_BOOLEANS, SANDBOX_STRICT_BOOLEANS
 from .rules import gitignore_ignores, parse_gitignore
 
 
@@ -83,6 +86,15 @@ def merge_settings(existing: dict, additions: dict) -> tuple:
             if perms_add.get(kind):
                 target = _require_list(perms, kind, f"permissions.{kind}")
                 _append(target, perms_add[kind], f"permissions.{kind}", changes)
+        for key, strict in PERMISSION_STRICT_BOOLEANS:
+            if key not in perms_add:
+                continue
+            if key not in perms:
+                perms[key] = strict
+                changes.append(_change("set", f"permissions.{key}", strict))
+            elif perms[key] is (not strict):
+                perms[key] = strict
+                changes.append(_change("tighten", f"permissions.{key}", strict))
 
     sandbox_add = additions.get("sandbox")
     if sandbox_add:
@@ -141,6 +153,18 @@ def conflicts(existing: dict, additions: dict) -> list:
     never an existing value.
     """
     warnings = []
+    perms = existing.get("permissions") if isinstance(existing, dict) else None
+    perms_add = additions.get("permissions") or {}
+    if isinstance(perms, dict):
+        for key, _strict in PERMISSION_STRICT_BOOLEANS:
+            if key in perms_add and key in perms and not isinstance(perms[key], bool):
+                warnings.append(
+                    {
+                        "path": f"permissions.{key}",
+                        "message": f"permissions.{key} is not a boolean; the existing value was left as is and may "
+                        "not have the effect intended. Set it to true by hand.",
+                    }
+                )
     sandbox = existing.get("sandbox") if isinstance(existing, dict) else None
     sandbox_add = additions.get("sandbox") or {}
     if isinstance(sandbox, dict) and sandbox_add:

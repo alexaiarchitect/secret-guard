@@ -23,12 +23,14 @@ Targets:
            `~/` form; a single leading `/` would mean ~/.claude) and the strict
            sandbox block, plus `--env-var` and `--allow-domain` entries. A `mask`
            entry also adds `network.tlsTerminate: {}`, which is experimental.
+           `--block-outside-reads` also sets
+           `permissions.blockReadsOutsideWorkingDirectories: true`.
   managed  prints a complete managed-settings.json for an organisation and
            writes nothing; administrators deploy it (MDM, file or server-managed).
 
     setup.py [PROJECT_DIR] --target user|project|managed
              [--env-var NAME[:deny|mask[:host,host]]]... [--allow-domain D]...
-             [--ref SHA] [--dry-run|--apply] [--json] [--home DIR]
+             [--block-outside-reads] [--ref SHA] [--dry-run|--apply] [--json] [--home DIR]
 
 --dry-run (the default) prints a preview of every file that would change: the
 entries being added as `+` lines, and for what is already there only key
@@ -210,9 +212,16 @@ def managed_output(env_vars, domains, ref) -> dict:
         "which stops user-installed mods from overriding the hooks' denials (docs: plugins/mods/admin)."
     )
     notes.append(
+        "permissions.blockReadsOutsideWorkingDirectories makes Claude's file tools refuse reads outside the "
+        "working directories for everyone (Claude Code v2.1.257+); remove it before deploying if your "
+        "developers rely on reading such files without /add-dir."
+    )
+    notes.append(
         "Optional and not included: allowManagedHooksOnly switches off every user, project and other plugin "
         "hook (secret-guard keeps running because it is force-enabled here); "
-        "permissions.disableBypassPermissionsMode removes bypass mode for everyone. Add them only on purpose."
+        "permissions.disableBypassPermissionsMode removes bypass mode for everyone; strictKnownMarketplaces or "
+        "blockedMarketplaces, disableSideloadFlags and strictPluginOnlyCustomization limit where plugins, "
+        "skills and hooks may come from (templates/README.md gives each side effect). Add them only on purpose."
     )
     return {"managed_settings": data, "notes": notes}
 
@@ -228,6 +237,8 @@ def rerun_command(args, project: Path) -> str:
         argv += ["--allow-domain", domain]
     if args.home:
         argv += ["--home", str(Path(args.home).expanduser().resolve())]
+    if args.block_outside_reads:
+        argv.append("--block-outside-reads")
     argv.append("--apply")
     return " ".join(shlex.quote(a) for a in argv)
 
@@ -249,6 +260,12 @@ def main(argv=None) -> int:
         default=[],
         metavar="DOMAIN",
         help="a host sandboxed commands may reach (user and managed targets)",
+    )
+    parser.add_argument(
+        "--block-outside-reads",
+        action="store_true",
+        help="user target: also set permissions.blockReadsOutsideWorkingDirectories (Claude's file tools then "
+        "refuse reads outside the working directories; add one with /add-dir)",
     )
     parser.add_argument("--ref", help="managed target: the 40-character commit SHA to pin the marketplace to")
     mode = parser.add_mutually_exclusive_group()
@@ -279,6 +296,11 @@ def main(argv=None) -> int:
         return EXIT_USAGE
     if args.ref and args.target != "managed":
         sys.stderr.write("error: --ref applies to --target managed only\n")
+        return EXIT_USAGE
+    if args.block_outside_reads and args.target != "user":
+        sys.stderr.write(
+            "error: --block-outside-reads applies to --target user only (the managed template already sets it)\n"
+        )
         return EXIT_USAGE
 
     if args.target == "managed":
@@ -327,7 +349,19 @@ def main(argv=None) -> int:
             if config_dir:
                 path = Path(os.path.realpath(str(path.parent))) / path.name
             write_root = home if not config_dir else path.parent.parent
-            plans = [plan_settings(path, _tilde(path, home), cat.user_additions(env_vars, domains), write_root)]
+            additions = cat.user_additions(env_vars, domains, block_outside_reads=args.block_outside_reads)
+            plans = [plan_settings(path, _tilde(path, home), additions, write_root)]
+            if args.block_outside_reads:
+                notes.append(
+                    "blockReadsOutsideWorkingDirectories: Claude's file tools refuse reads outside the working "
+                    "directories (add one with /add-dir). It does not stop shell commands; the sandbox and the "
+                    "Read deny rules do that."
+                )
+            else:
+                notes.append(
+                    "Optional: --block-outside-reads also makes Claude's file tools refuse reads outside the "
+                    "working directories (permissions.blockReadsOutsideWorkingDirectories, Claude Code v2.1.257+)."
+                )
             if any(e.get("mode") == "mask" for e in env_vars):
                 notes.append(
                     "mask needs sandbox.network.tlsTerminate, which is experimental; injectHosts were "

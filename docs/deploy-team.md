@@ -85,7 +85,9 @@ In a fresh clone, after the member steps, run `/secret-guard:audit`. Expected:
 - SG101 PASSED: `(project)` after the per-clone install, or `(user)` for a member with a user-scope install;
 - SG201 to SG206 and SG301 PASSED for a member who completed steps 3 and 4. Before that, they appear as `[user]` and
   `[machine]` findings: they are per person by design;
-- information only: SG111 (enabled only in project settings, so each clone must install), SG504, SG601;
+- information only: SG111 (enabled only in project settings, so each clone must install), SG504, SG601, SG014, and
+  SG407 or SG410 when the repository's settings define hooks or approve MCP servers (expected when the team wrote
+  them);
 - summary `0 high, 0 medium`, exit code 0.
 
 A maintainer can check the repository part alone with an empty home directory, which shows the project-level checks

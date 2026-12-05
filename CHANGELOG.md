@@ -7,9 +7,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+Repositories, plugins and telemetry as ways for a secret to leave, after a review of Claude Code 2.1.333 to 2.1.337,
+its documentation of 2026-12-05 and the advisories and research listed below. Verified offline only: the live
+plugin evals were not re-run (see `plugin-evals/LAST-RUN.md`).
+
+### Added
+
+- Audit checks for what a repository's own settings make Claude Code run or send without the trust dialog in
+  `claude -p` runs (project settings, and local settings when git tracks them), by key, event and count only:
+  SG407 (info) hooks, SG408 (medium) `*_BASE_URL`, proxy or `NODE_OPTIONS` in `env`, SG409 (medium) `apiKeyHelper`,
+  `awsAuthRefresh`, `awsCredentialExport` or `gcpAuthRefresh`, SG410 (info) `enabledMcpjsonServers`. A command hook
+  is named by its executable only when that is plainly a path; arguments, URLs and values are never shown.
+- Audit SG014 (info): `permissions.blockReadsOutsideWorkingDirectories` is not on in any scope.
+- Audit SG305 (info): `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_USER_PROMPTS` or
+  `OTEL_LOG_ASSISTANT_RESPONSES` is `1` in the shell, user or managed settings: telemetry captures tool output
+  before the PostToolUse redaction.
+- Setup: the deny rule `Read(//proc/**/environ)` in project, user and managed settings; `--target user
+  --block-outside-reads` sets `permissions.blockReadsOutsideWorkingDirectories: true` (add-only: set when absent or
+  false, a non-boolean value is left alone with a warning). The managed template sets the key.
+- Guide: `references/untrusted-repos.md` (what a repository supplies runs before or without trust, the documented
+  `claude -p` mitigations, the Rule of Two for CI on untrusted issues and pull requests, plugins and skills as
+  dependencies, the fixed-in versions to stay above). `incident-response.md` gains the "a plugin or skill you
+  installed ran code" branch, the OpenTelemetry collector as a place a value may sit, and the `claude purge`
+  symlinked-history note; `ci-oidc.md` the Rule of Two; `runtime-injection.md` network secrets for cloud sessions.
+- `docs/verified.md` entries N1 to N10; `dev/sources.json` watches the debug-your-config, headless and security
+  docs pages, the Claude Code security advisories page, and two Anthropic articles; `tests/test_sync_2026_12_05.py`
+  pins the facts this sync established.
+- Hook cases for `/proc/<pid>/environ` variants (a literal pid, `$PPID`, a pid from a substitution, `xargs`,
+  `thread-self` and per-thread `task/<tid>/` paths).
+
 ### Changed
 
+- `docs/limits.md`, `SECURITY.md`, the README and the deploy guides: `--safe-mode` no longer described as unloading
+  force-enabled plugins (the documentation says their hooks stay on from Claude Code 2.1.326; not tested here);
+  `--bare` confirmed locally to skip an installed plugin's SessionStart hook; new limits for repository-supplied
+  settings, other plugins' hooks rewriting settings (no ConfigChange hook is shipped) and telemetry.
+- `templates/README.md` lists `strictKnownMarketplaces`/`blockedMarketplaces`, `disableSideloadFlags` and
+  `strictPluginOnlyCustomization` as optional managed additions, each with its side effect.
+- `docs/verified.md`: every quote re-matched against the 2026-12-05 pages; O1, P5, B2, B19 and B21 re-quoted (old
+  wording kept as "Was"), B18 confirmed.
 - CI and the shared pre-commit hooks use `alexaiarchitect/plugin-ci` v0.2.0 (was v0.1.0).
+
+### Fixed
+
+- The hook's `/proc/*/environ` pattern now also covers per-thread paths (`/proc/<pid>/task/<tid>/environ`).
+
+Sources: Claude Code documentation (permissions, headless, debug-your-config, settings-reference, hooks, env-vars,
+plugins/org, security, cloud-environments) and changelog, 2026-12-05; GitHub advisories GHSA-pq7j-f95f-qfcv
+(CVE-2026-86063) and GHSA-gfvf-j8jh-jxxw (CVE-2026-103012); Check Point Research (CVE-2025-59536, CVE-2026-21852);
+Microsoft Defender Security Research (Claude Code GitHub Action, 2026-06-05); AIR Security (Plugin4Shell,
+2026-09-17; TrojanPony, 2026-11-26); PromptArmor (marketplace plugin hooks); Anthropic Engineering ("How we contain
+Claude across products", 2026-05-25).
 
 ## [0.1.0] - 2026-12-01
 

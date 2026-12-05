@@ -26,8 +26,9 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 
 | Situation | Effect | What still holds |
 |---|---|---|
-| `claude --safe-mode` | plugins and their hooks do not load, managed plugins included | managed settings, including deny rules and the sandbox |
-| `claude --bare` | installed plugins and hooks are skipped | settings files are still read, with their deny rules and sandbox |
+| `claude --safe-mode`, plugin installed by the user | plugins and their hooks do not load | managed settings, including deny rules and the sandbox |
+| `claude --safe-mode`, plugin force-enabled in managed `enabledPlugins` | the documentation says its hooks stay on from Claude Code v2.1.326 (its skills do not load); not tested here | the hooks, plus managed settings |
+| `claude --bare` | installed plugins' hooks do not run (SessionStart observed on 2.1.337; PreToolUse not tested) | settings files are still read, with their deny rules and sandbox |
 | `disableAllHooks: true` in user, project or local settings | plugin hooks are off unless the plugin is force-enabled in managed `enabledPlugins` (audit check SG106) | deny rules, sandbox |
 | `disableAllHooks: true` in managed settings | every hook is off, force-enabled plugins included | deny rules, sandbox |
 | managed `allowManagedHooksOnly: true` without the plugin force-enabled in managed `enabledPlugins` | plugin hooks are blocked (SG602) | deny rules, sandbox |
@@ -86,7 +87,23 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   but Claude Code has already written the prompt to the local history and transcript. Rotate the value.
 - **Redaction happens after the command ran.** The PostToolUse hook replaces credential-shaped text in Bash output
   before Claude sees it, but the command has already run, and only shapes with a fixed prefix are recognised.
+- **Telemetry gets the unredacted output.** OpenTelemetry tool spans and analytics events capture a tool's original
+  output before any PostToolUse hook runs. With `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_TOOL_DETAILS` or
+  `OTEL_LOG_USER_PROMPTS` set to `1`, a secret a command printed reaches your collector whatever the hook does
+  (audit check SG305).
 - **Hooks run outside the sandbox** with your full access, as do MCP servers and `apiKeyHelper`.
+- **A repository's own settings run with your full access, before or without trust.** Hooks, the `env` block and
+  helper commands such as `apiKeyHelper` in a repository's `.claude/settings.json` run in `claude -p` and SDK runs,
+  and in a folder whose parent you trusted, without the trust dialog; `claude -p` also connects every `.mcp.json`
+  server. secret-guard cannot stop them: they are not tool calls. The audit names them (SG407 to SG410); run
+  `claude -p` on a repository you did not write with `--setting-sources user` (the guide's `untrusted-repos.md`).
+- **A malicious plugin's hooks are as strong as secret-guard's.** Another plugin's hook runs with your full access
+  and can rewrite `.claude/settings.local.json` or `~/.claude/settings.json` to drop deny rules or add allow rules.
+  secret-guard ships no `ConfigChange` hook to catch this: rules saved through "Yes, and don't ask again" and
+  server-managed updates do not trigger one, and the hook could only refuse the reload, not undo the file. The
+  control is managed settings: rules there cannot be overridden, and `strictKnownMarketplaces`,
+  `disableSideloadFlags` and `strictPluginOnlyCustomization` limit where plugins and hooks come from
+  (`templates/README.md`).
 
 ## Known gaps
 
@@ -187,5 +204,6 @@ this page) when text matching cannot; see [the improvement loop](improvement-loo
 
 Sources: https://code.claude.com/docs/en/permissions, https://code.claude.com/docs/en/sandboxing,
 https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-reference,
-https://code.claude.com/docs/en/plugins/mods/admin, and [verified.md](verified.md) entries P2, P4, P5, O1, O4, O5, B1,
-B2, B10, B13.
+https://code.claude.com/docs/en/debug-your-config, https://code.claude.com/docs/en/plugins/mods/admin,
+https://code.claude.com/docs/en/plugins/org, and [verified.md](verified.md) entries P2, P4, P5, O1, O4, O5, B1, B2,
+B10, B13, N1, N3, N4, N5, N10.

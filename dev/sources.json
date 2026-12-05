@@ -1,6 +1,6 @@
 {
   "schema": "secret-guard.sources/1",
-  "updated": "2026-11-30",
+  "updated": "2026-12-05",
   "notes": "Upstream sources secret-guard depends on. Run `python3 dev/check_sources.py` (weekly in CI, see .github/workflows/sources-watch.yml). Tiers: 1 = the Claude Code behaviour the hooks, setup and audit rely on (re-check docs/verified.md when one moves); 2 = scanners and secret-detection rules used in CI; 3 = background reading. `verified` lists the docs/verified.md entries to re-check when the source moves.",
   "sources": [
     {
@@ -8,7 +8,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/hooks.md",
-      "verified": ["P2", "P3", "P4", "P5", "P6", "P10", "O4", "B8", "B9", "B10"],
+      "verified": ["P2", "P3", "P4", "P5", "P6", "P10", "O4", "B8", "B9", "B10", "N3", "N10"],
       "notes": "hook events, input and output schema, exit codes, onFailure, @file mentions"
     },
     {
@@ -16,7 +16,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/permissions.md",
-      "verified": ["P4", "O5", "O8", "B1", "B2", "B3", "B4"],
+      "verified": ["P4", "O5", "O8", "B1", "B2", "B3", "B4", "N1", "N6", "N9"],
       "notes": "deny rule syntax and what Read deny rules cover in Bash"
     },
     {
@@ -32,7 +32,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/settings-reference.md",
-      "verified": ["P7", "O3", "O4", "B1", "B7", "B14", "B19", "B20", "B22"],
+      "verified": ["P7", "O3", "O4", "B1", "B7", "B14", "B19", "B20", "B22", "N1", "N2"],
       "notes": "every settings key; pluginConfigs scope; sandbox keys; allowManagedHooksOnly"
     },
     {
@@ -72,7 +72,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/plugins/org.md",
-      "verified": ["O3"],
+      "verified": ["O3", "N5"],
       "notes": "force-enable, per-repository plugins, update policy"
     },
     {
@@ -88,7 +88,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/env-vars.md",
-      "verified": ["P6", "O7", "B17"],
+      "verified": ["P6", "O7", "B17", "N4"],
       "notes": "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and what it keeps"
     },
     {
@@ -105,6 +105,37 @@
       "type": "changelog",
       "url": "https://code.claude.com/docs/en/changelog.md",
       "notes": "the delta lists new entries that mention hooks, permissions, sandbox, plugins, settings or credentials"
+    },
+    {
+      "name": "docs-debug-your-config",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/debug-your-config.md",
+      "verified": ["O1"],
+      "notes": "what --safe-mode keeps on: managed hooks, force-enabled plugins' hooks (v2.1.326+), the organisation's mods"
+    },
+    {
+      "name": "docs-headless",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/headless.md",
+      "verified": ["O1", "B19", "N1"],
+      "notes": "bare mode, and what claude -p runs in an untrusted folder (guide untrusted-repos.md)"
+    },
+    {
+      "name": "docs-security",
+      "tier": 1,
+      "type": "docs-page",
+      "url": "https://code.claude.com/docs/en/security.md",
+      "notes": "Anthropic's security overview: trust dialog, prompt-injection safeguards, ConfigChange advice"
+    },
+    {
+      "name": "claude-code-security-advisories",
+      "tier": 1,
+      "type": "html-page",
+      "url": "https://github.com/anthropics/claude-code/security/advisories",
+      "verified": ["N7", "N8"],
+      "notes": "published GHSAs for Claude Code; a new one may need a guide line (untrusted-repos.md 'Keep Claude Code updated') or a limits row"
     },
     {
       "name": "owasp-ast10-index",
@@ -168,6 +199,20 @@
       "type": "feed",
       "url": "https://github.com/zizmorcore/zizmor/releases.atom",
       "notes": "workflow linter; new audits may flag existing workflows"
+    },
+    {
+      "name": "anthropic-how-we-contain-claude",
+      "tier": 3,
+      "type": "html-page",
+      "url": "https://www.anthropic.com/engineering/how-we-contain-claude",
+      "notes": "Anthropic Engineering, 2026-05-25: credentials kept out of the sandbox; containment over model checks"
+    },
+    {
+      "name": "anthropic-enterprise-guide-coding-agents",
+      "tier": 3,
+      "type": "html-page",
+      "url": "https://claude.com/resources/articles/enterprise-guide-to-securing-coding-agents",
+      "notes": "Anthropic's enterprise guide: managed keys, credentials, plugin governance; compare with templates/README.md"
     }
   ]
 }

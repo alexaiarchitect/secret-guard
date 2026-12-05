@@ -28,6 +28,7 @@ listed separately as `existing` / "Exists here".
 | SG011 | medium | no `Read(/x)`-style rule in user settings | rewrite as `~/x` or `//x` |
 | SG012 | medium | `Read` denied for nested `app/.env` and `app/.env.production` | `Read(./**/.env)`, `Read(./**/.env.*)` |
 | SG013 | medium | `Read` denied for a top-level `.secrets/` and for `.htpasswd` at any depth | `Read(./.secrets/**)`, `Read(./**/.htpasswd)` |
+| SG014 | info | `permissions.blockReadsOutsideWorkingDirectories` is `true` in some scope (a `true` in any file applies; v2.1.257+); optional | setup `--target user --block-outside-reads`, or the managed template |
 
 ## SG1xx: hooks and the plugin
 
@@ -67,6 +68,7 @@ listed separately as `existing` / "Exists here".
 | SG302 | info | scrub on, and `GITHUB_TOKEN` or `GH_TOKEN` has no deny or mask entry in `sandbox.credentials.envVars` (names only the uncovered ones; passes when both are covered) | `--env-var` for each uncovered name |
 | SG303 | high | no `ANTHROPIC_API_KEY` key in any settings `env` | remove it; use a helper or login |
 | SG304 | low | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` not in project or local `env` (ignored there) | set it in shell or user settings |
+| SG305 | info | none of `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES` is `1` in the shell, user or managed `env` (telemetry captures tool output before PostToolUse redaction) | turn them off unless the collector may hold secrets |
 
 ## SG4xx: red flags
 
@@ -80,6 +82,22 @@ Values are classified by shape in memory; the report gives the key, the location
 | SG404 | medium | `enableAllProjectMcpServers` is not `true` in any scope | approve servers one by one |
 | SG405 | low | no `.claudeignore` (it has no effect) | move entries into `Read` deny rules |
 | SG406 | high | (medium when the target is merely outside its folder;) no file the audit reads (settings in every scope, managed drop-ins, `.mcp.json`, every `CLAUDE.md`, `.gitignore`, pre-commit configs) is a symlink to a secret, a symlink out of its folder, or a hard link; such a file is reported and not opened | replace the link with a real file |
+
+### Repository-supplied settings (SG407 to SG410)
+
+These read the settings a repository supplies: `.claude/settings.json`, and `.claude/settings.local.json` when git
+tracks it (Claude Code then treats it as repository-supplied too). An untracked local file is your own and is not
+reported. Hooks, the `env` block and helper commands from these files run in `claude -p` and SDK runs, and in a
+folder whose parent you trusted, without the workspace trust dialog. Findings name keys, event names, counts and,
+for a command hook, its executable only when it is plainly a path; never arguments, URLs or values. If you wrote
+the settings yourself, the info findings need no action.
+
+| Id | Severity | Probe | Fix |
+|---|---|---|---|
+| SG407 | info | no `hooks` in repository-supplied settings | review each script; `claude -p` with `--setting-sources user` or `--settings '{"disableAllHooks": true}'` (guide: untrusted-repos.md) |
+| SG408 | medium | no repository `env` entry named `*_BASE_URL`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NODE_OPTIONS` (any case) | remove it unless you set it; set such variables in your shell or user settings |
+| SG409 | medium | no `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` or `gcpAuthRefresh` in repository settings | move credential helpers to user or managed settings |
+| SG410 | info | no `enabledMcpjsonServers` in repository settings (counted, not named) | approve servers yourself; `disabledMcpjsonServers` rejects one everywhere |
 
 ## SG5xx: git hygiene
 
@@ -120,8 +138,10 @@ A plugin loaded with `--plugin-dir`, `--settings` files, MDM profiles, server-ma
 Team or Enterprise login is in use, and nested `.gitignore` files. Each limit makes a check more likely to
 report a finding that is in fact covered, never the reverse.
 
-Sources: https://code.claude.com/docs/en/permissions, https://code.claude.com/docs/en/sandboxing,
+Sources: https://code.claude.com/docs/en/permissions (including "What runs before you trust a folder"),
+https://code.claude.com/docs/en/sandboxing,
 https://code.claude.com/docs/en/settings-reference, https://code.claude.com/docs/en/env-vars,
 https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/plugins/org,
 https://code.claude.com/docs/en/plugins/mods/admin and https://code.claude.com/docs/en/managed-settings, as
-downloaded on 2026-11-30 (Claude Code 2.1.332); docs/verified.md entries P4, O4, O5, O7, O8, B4, B15, B17.
+downloaded on 2026-11-30 (Claude Code 2.1.332); SG014, SG305 and SG407 to SG410 against the pages downloaded on
+2026-12-05 (Claude Code 2.1.337). docs/verified.md entries P4, O4, O5, O7, O8, B4, B15, B17, N1 to N4.

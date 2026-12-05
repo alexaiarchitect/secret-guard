@@ -21,7 +21,8 @@
       "Read(~/.gnupg/**)",
       "Read(~/.password-store/**)",
       "Read(//run/secrets/**)",
-      "Read(//var/run/secrets/**)"
+      "Read(//var/run/secrets/**)",
+      "Read(//proc/**/environ)"
     ]
   },
   "sandbox": {

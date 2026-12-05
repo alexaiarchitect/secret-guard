@@ -33,6 +33,7 @@
       "Read(~/.password-store/**)",
       "Read(//run/secrets/**)",
       "Read(//var/run/secrets/**)",
+      "Read(//proc/**/environ)",
       "Bash(env)",
       "Bash(env -0)",
       "Bash(env --null)",

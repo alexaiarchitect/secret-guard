@@ -54,6 +54,11 @@ skill's directory; the audit is at `${CLAUDE_SKILL_DIR}/../audit/scripts/audit.p
    the listed hosts). Never ask for, print or read a value. Explain that `mask`
    needs `network.tlsTerminate`, which is experimental, and that its hosts are
    added to `network.allowedDomains`. Ask for any other hosts the tools need.
+   Offer `--block-outside-reads` as an option: Claude's file tools then refuse
+   reads outside the working directories in every mode (Claude Code v2.1.257+),
+   so a credential store no rule names is refused too; the cost is an
+   `/add-dir` for each outside folder Claude should read. It does not cover
+   shell commands; the sandbox does.
 
 4. **Show the preview.** Dry run is the default and writes nothing:
 
@@ -123,13 +128,17 @@ skill's directory; the audit is at `${CLAUDE_SKILL_DIR}/../audit/scripts/audit.p
   add a key and never drop a block: `pluginConfigs."cc-plugin-sec-default@builtin"`
   is the lock that stops user-installed mods overriding the hooks. Offer further
   lockdown keys (`allowManagedHooksOnly`, `permissions.disableBypassPermissionsMode`)
-  separately, as optional, each with its side effect.
+  separately, as optional, each with its side effect, and the plugin-source
+  locks (`strictKnownMarketplaces`, `disableSideloadFlags`,
+  `strictPluginOnlyCustomization`) listed in `templates/README.md`. The
+  template already sets `permissions.blockReadsOutsideWorkingDirectories`; say
+  so, since it changes what every developer's file tools may read.
 
 ## Scripts
 
 | Command | Does | Exit codes |
 |---|---|---|
-| `scripts/setup.py [PROJECT_DIR] --target user\|project\|managed [--env-var NAME[:deny\|mask[:host,host]]]... [--allow-domain D]... [--ref SHA] [--dry-run\|--apply] [--json] [--home DIR]` | add-only merge with a value-free preview; backup on write; managed prints only | 0 done or nothing to do, 2 usage error or refused file |
+| `scripts/setup.py [PROJECT_DIR] --target user\|project\|managed [--env-var NAME[:deny\|mask[:host,host]]]... [--allow-domain D]... [--block-outside-reads] [--ref SHA] [--dry-run\|--apply] [--json] [--home DIR]` | add-only merge with a value-free preview; backup on write; managed prints only | 0 done or nothing to do, 2 usage error or refused file |
 
 Templates and the documentation behind each key: `templates/README.md` at the
 plugin root.

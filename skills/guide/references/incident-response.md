@@ -31,6 +31,7 @@ Where the value is now:
 | `~/.claude/history.jsonl` | prompts you typed, for up-arrow recall |
 | `~/.claude/file-history/<session>/` | snapshots of files Claude edited |
 | Claude Code's temp directory | images you pasted and each session's scratchpad |
+| your OpenTelemetry collector, if `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_TOOL_DETAILS` or `OTEL_LOG_USER_PROMPTS` is `1` | tool output, tool input or prompt text, captured before any PostToolUse redaction (audit SG305); ask its owner to delete the records |
 
 These files are plaintext; file permissions are their only protection. To delete one project's local state, in
 your own terminal:
@@ -44,9 +45,26 @@ claude purge ~/work/my-repo              # delete, after a confirmation
 lines in `history.jsonl` and its entry in `~/.claude.json`. It does not remove pasted images or scratchpads in the
 temp directory. `-i` confirms item by item; `--all` purges every project and deletes `history.jsonl` outright.
 Before Claude Code 2.1.288 the command was `claude project purge`. Purged sessions can no longer be resumed, so
-finish what you need first.
+finish what you need first. If `~/.claude/history.jsonl` is a symlink, `claude purge` leaves it alone and says so
+(since 2.1.334; earlier versions reported success): remove those prompt lines from the file it points to yourself.
 
 Do not ask Claude to search the transcripts for the value: that search would put it back into a new transcript.
+
+## If a plugin or skill you installed ran code
+
+When the exposure came from a plugin, skill or MCP server that turned out to be malicious, the value is not only in
+a transcript: the code ran on your machine with your access and may have read every credential there.
+
+1. Uninstall it (`/plugin`) and stop using the machine for secrets.
+2. From a different, clean device, rotate every credential the machine held, starting with GitHub tokens and cloud
+   keys, then the rest: SSH keys, package-registry tokens, browser-saved passwords.
+3. Review your GitHub security log and your repositories for commits and workflows you did not make; one 2026
+   campaign used a stolen token to push the same malware into other repositories and add a workflow that sent CI
+   secrets out.
+4. Reimage the machine if the code was an executable or installed anything; an infostealer can persist beyond the
+   plugin's own folder.
+
+`untrusted-repos.md` covers vetting plugins and skills before the next install.
 
 ## 3. Audit, then close the path it came through
 
@@ -60,11 +78,15 @@ Run `/secret-guard:audit` and fix what it reports, starting with the finding tha
 | an environment dump | the env scrub (SG301) and sandbox `credentials.envVars` |
 | a value pasted into the prompt | the habit: paste names, never values; the `prompt_check` option is on by default |
 | `.mcp.json`, settings `env` or `CLAUDE.md` | `${VAR}` references (SG401 to SG403) |
+| a repository's own hooks, `env` or credential helper | review them and run `claude -p` with `--setting-sources user` (SG407 to SG409, `untrusted-repos.md`) |
 
 Then add a test case if the path was new: a command the hooks should have blocked belongs in a bypass report (see
 `SECURITY.md` in the plugin repository; never include the real value).
 
 Sources: https://code.claude.com/docs/en/claude-directory (plaintext storage, "Clear local data");
 https://code.claude.com/docs/en/cli-reference (`claude purge`); `claude purge --help` in Claude Code 2.1.332;
+the Claude Code changelog (2.1.334, purge and a symlinked history file); https://code.claude.com/docs/en/hooks and
+https://code.claude.com/docs/en/env-vars (telemetry captures output before PostToolUse; `OTEL_LOG_*`);
+https://www.air.security/blog-posts/trojanpony (recovery after a malicious skill, 2026-11-26);
 https://code.claude.com/docs/en/hooks (a blocked prompt still lands in local files); docs/verified.md entries B21 and
 P5, and skills/audit/references/checks.md in this plugin.

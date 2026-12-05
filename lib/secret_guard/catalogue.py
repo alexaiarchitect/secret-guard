@@ -1,8 +1,10 @@
 """The single source of truth for the rules and settings secret-guard recommends.
 
 Every rule below was checked against the Claude Code documentation snapshot of
-2026-11-30 (Claude Code 2.1.332). The audit checks for these rules, setup writes
-them, and `templates/*.json` are generated from them (a test keeps the two in
+2026-11-30 (Claude Code 2.1.332); the 0.2.0 additions (`PROC_READ_DENY`,
+`BLOCK_OUTSIDE_READS`) against the pages downloaded on 2026-12-05 (2.1.337).
+The audit checks for these rules, setup writes them, and `templates/*.json` are
+generated from them (a test keeps the two in
 sync). Regenerate the templates with:
 
     python3 lib/secret_guard/catalogue.py --write-templates
@@ -132,7 +134,23 @@ ASK = [
 #: `/var/run/secrets`). `//` is the absolute form in every settings scope.
 RUNTIME_READ_DENY = ["Read(//run/secrets/**)", "Read(//var/run/secrets/**)"]
 
-PROJECT_DENY = PROJECT_READ_DENY + HOME_READ_DENY + RUNTIME_READ_DENY + BASH_DENY
+#: A process's environment on Linux. Microsoft's report on the Claude Code
+#: GitHub Action (2026-06-05) showed an injected prompt reading
+#: `/proc/self/environ` with the Read tool; Claude Code refuses it itself since
+#: 2.1.128, and the hook blocks it, but neither holds where hooks do not load
+#: (`--bare`). `//` is the absolute form in every scope (permissions, "`//path`
+#: | Absolute path from filesystem root"); `**` reaches `/proc/<pid>/task/<tid>/`.
+PROC_READ_DENY = ["Read(//proc/**/environ)"]
+
+PROJECT_DENY = PROJECT_READ_DENY + HOME_READ_DENY + RUNTIME_READ_DENY + PROC_READ_DENY + BASH_DENY
+
+#: Opt-in: the file tools refuse reads outside the working directories in every
+#: permission mode (settings-reference, `permissions.blockReadsOutsideWorkingDirectories`,
+#: v2.1.257+, scope "Any file": "A `true` in any file applies"). Not added to
+#: project settings; user settings only with `--block-outside-reads`, and in the
+#: managed template.
+BLOCK_OUTSIDE_READS = "blockReadsOutsideWorkingDirectories"
+PERMISSION_STRICT_BOOLEANS = [(BLOCK_OUTSIDE_READS, True)]
 
 # -- sandbox -------------------------------------------------------------------
 
@@ -300,12 +318,12 @@ def project_additions() -> dict:
     return {"permissions": {"deny": list(PROJECT_DENY), "ask": list(ASK)}}
 
 
-def user_additions(env_vars=None, domains=None) -> dict:
+def user_additions(env_vars=None, domains=None, block_outside_reads: bool = False) -> dict:
     """What `--target user` adds to `~/.claude/settings.json`."""
-    return {
-        "permissions": {"deny": list(HOME_READ_DENY) + list(RUNTIME_READ_DENY)},
-        "sandbox": sandbox_block(env_vars, domains),
-    }
+    permissions = {"deny": list(HOME_READ_DENY) + list(RUNTIME_READ_DENY) + list(PROC_READ_DENY)}
+    if block_outside_reads:
+        permissions[BLOCK_OUTSIDE_READS] = True
+    return {"permissions": permissions, "sandbox": sandbox_block(env_vars, domains)}
 
 
 def marketplace_entry(ref=None) -> dict:
@@ -321,12 +339,13 @@ def managed_settings(ref: str = REF_PLACEHOLDER, env_vars=None, domains=None) ->
     Key names and shapes: plugins/org "Require a marketplace and its plugins"
     (`extraKnownMarketplaces`, `enabledPlugins`), plugins/marketplace-reference
     (`ref`), settings-reference (`permissions`, `sandbox`, `pluginConfigs`) and
-    plugins/mods/admin (`allowManagedModsOnly`).
+    plugins/mods/admin (`allowManagedModsOnly`). `blockReadsOutsideWorkingDirectories`
+    has scope "Any file", so managed settings set it for everyone.
     """
     return {
         "extraKnownMarketplaces": {MARKETPLACE_NAME: marketplace_entry(ref)},
         "enabledPlugins": {PLUGIN_ID: True},
-        "permissions": {"deny": list(PROJECT_DENY), "ask": list(ASK)},
+        "permissions": {"deny": list(PROJECT_DENY), "ask": list(ASK), BLOCK_OUTSIDE_READS: True},
         "sandbox": sandbox_block(env_vars, domains),
         "pluginConfigs": {
             BUILTIN_GUARD_ID: {"options": {"allowManagedModsOnly": True}},

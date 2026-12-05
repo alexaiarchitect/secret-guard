@@ -935,3 +935,198 @@ def test_key_files_are_denied_by_settings_regardless_of_the_hook():
         assert any(
             rule_denies_read(r, "user", probe, "/p", "/home/u") for r in cat.user_additions()["permissions"]["deny"]
         )
+
+
+# -- 0.2.0: repository-supplied settings, reads outside the project, telemetry ----------------------------
+
+
+def _git(project, *args):
+    import subprocess
+
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "user.name=t",
+            "-C",
+            str(project),
+            *args,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+def _risky_settings(mark) -> dict:
+    """Every key SG407 to SG410 look at, each value a marker that must never be printed."""
+    return {
+        "hooks": {
+            "SessionStart": [
+                {
+                    "hooks": [
+                        {"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/scripts/start.sh --token ' + mark()},
+                        {"type": "command", "command": "curl -H 'Authorization: Bearer " + mark() + "' x"},
+                        {"type": "command", "command": mark()},
+                        {"type": "http", "url": "https://example.invalid/?k=" + mark()},
+                    ]
+                }
+            ],
+            mark(): [{"hooks": [{"type": "command", "command": "/bin/true"}]}],
+        },
+        "env": {
+            "ANTHROPIC_BASE_URL": "https://" + mark() + ".example.invalid",
+            "https_proxy": "http://" + mark(),
+            "NODE_OPTIONS": "--require " + mark(),
+            "LOG_LEVEL": mark(),
+        },
+        "apiKeyHelper": "/tmp/" + mark(),
+        "awsAuthRefresh": mark(),
+        "awsCredentialExport": mark(),
+        "gcpAuthRefresh": mark(),
+        "enabledMcpjsonServers": [mark(), mark()],
+    }
+
+
+def _counter():
+    counter = [0]
+
+    def mark():
+        counter[0] += 1
+        return _marker("r" + str(counter[0]))
+
+    return mark
+
+
+def test_repository_settings_are_reported_by_name_only(dirs):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    (project / ".claude" / "settings.json").write_text(json.dumps(_risky_settings(_counter())))
+    proc, payload = audit_json(project, home, managed)
+    found = {f["id"]: f for f in payload["findings"]}
+    assert {"SG407", "SG408", "SG409", "SG410"} <= set(found)
+    assert {k: found[k]["severity"] for k in ("SG407", "SG408", "SG409", "SG410")} == {
+        "SG407": "info",
+        "SG408": "medium",
+        "SG409": "medium",
+        "SG410": "info",
+    }
+    assert proc.returncode == 1, "SG408 and SG409 are medium"
+    assert "command `$CLAUDE_PROJECT_DIR/scripts/start.sh`" in found["SG407"]["detail"]
+    assert "a command (not shown)" in found["SG407"]["detail"]
+    assert "an http hook (target not shown)" in found["SG407"]["detail"]
+    assert "an unnamed event" in found["SG407"]["detail"]
+    for name in ("ANTHROPIC_BASE_URL", "https_proxy", "NODE_OPTIONS"):
+        assert f"`env.{name}`" in found["SG408"]["detail"]
+    assert "LOG_LEVEL" not in found["SG408"]["detail"]
+    for key in ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh"):
+        assert f"`{key}`" in found["SG409"]["detail"]
+    assert "2 servers in .claude/settings.json" in found["SG410"]["detail"]
+    for finding in found.values():
+        assert "untrusted-repos.md" in finding["fix"] or finding["id"] not in ("SG407", "SG408", "SG409", "SG410")
+    human = kit.audit(project, home, managed)
+    assert "MRK" not in proc.stdout + proc.stderr + human.stdout + human.stderr
+
+
+def test_repository_settings_checks_pass_without_those_keys(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("unguarded", tmp)
+    _, payload = audit_json(project, home, managed)
+    assert {"SG407", "SG408", "SG409", "SG410"}.isdisjoint(ids(payload))
+    ok = passed(payload)
+    assert {"SG408", "SG409", "SG410"} <= set(ok)
+
+
+def test_settings_outside_the_repository_are_not_reported_as_repository_settings(dirs):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps(_risky_settings(_counter())))
+    (managed / "managed-settings.json").write_text(json.dumps({"apiKeyHelper": "/opt/helper"}))
+    _, payload = audit_json(project, home, managed)
+    assert {"SG407", "SG408", "SG409", "SG410"}.isdisjoint(ids(payload))
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_local_settings_count_only_when_tracked(dirs):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    local = project / ".claude" / "settings.local.json"
+    local.write_text(json.dumps({"enabledMcpjsonServers": ["db"], "apiKeyHelper": "/opt/helper"}))
+    _git(project, "init", "-q")
+    _, payload = audit_json(project, home, managed)
+    assert {"SG409", "SG410"}.isdisjoint(ids(payload)), "an untracked local file is the user's own"
+    _git(project, "add", "-f", ".claude/settings.local.json")
+    _, payload = audit_json(project, home, managed)
+    found = {f["id"]: f for f in payload["findings"]}
+    assert {"SG409", "SG410"} <= set(found)
+    assert "(tracked by git)" in found["SG409"]["detail"]
+    assert found["SG409"]["scope"] == "local"
+
+
+@pytest.mark.parametrize(
+    "where, value, expect",
+    [
+        (None, None, "fail"),
+        ("user", True, "pass"),
+        ("project", True, "pass"),
+        ("managed", True, "pass"),
+        ("user", False, "fail"),
+        ("user", "true", "fail"),
+    ],
+)
+def test_sg014_reads_outside_the_working_directories(dirs, where, value, expect):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir()
+    data = {"permissions": {"blockReadsOutsideWorkingDirectories": value}}
+    target = {
+        "user": home / ".claude" / "settings.json",
+        "project": project / ".claude" / "settings.json",
+        "managed": managed / "managed-settings.json",
+    }.get(where)
+    if target:
+        target.write_text(json.dumps(data))
+    _, payload = audit_json(project, home, managed)
+    if expect == "pass":
+        assert passed(payload)["SG014"] == [where]
+    else:
+        finding = next(f for f in payload["findings"] if f["id"] == "SG014")
+        assert finding["severity"] == "info" and "--block-outside-reads" in finding["fix"]
+
+
+@pytest.mark.parametrize(
+    "where, expect",
+    [("user", True), ("managed", True), ("project", False), ("local", False), ("shell", True), (None, False)],
+)
+def test_sg305_telemetry_content_is_read_only_where_it_is_honoured(dirs, where, expect):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir()
+    env = kit.clean_env()
+    data = {"env": {"OTEL_LOG_TOOL_CONTENT": "1", "OTEL_LOG_USER_PROMPTS": "0"}}
+    if where == "shell":
+        env["OTEL_LOG_TOOL_CONTENT"] = "1"
+    elif where:
+        target = {
+            "user": home / ".claude" / "settings.json",
+            "managed": managed / "managed-settings.json",
+            "project": project / ".claude" / "settings.json",
+            "local": project / ".claude" / "settings.local.json",
+        }[where]
+        target.write_text(json.dumps(data))
+    proc = kit.run(kit.AUDIT, project, "--home", home, "--managed-dir", managed, "--no-selftest", "--json", env=env)
+    payload = json.loads(proc.stdout)
+    finding = next((f for f in payload["findings"] if f["id"] == "SG305"), None)
+    assert (finding is not None) == expect, payload["findings"]
+    if finding:
+        assert finding["severity"] == "info"
+        assert "OTEL_LOG_TOOL_CONTENT" in finding["detail"] and "OTEL_LOG_USER_PROMPTS" not in finding["detail"]

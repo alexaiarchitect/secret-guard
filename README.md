@@ -87,7 +87,11 @@ and the open could still race it (documented in `lib/secret_guard/safefs.py`); s
 secret. Example paths in a finding are
 labelled as hypothetical when no such file exists in the project, and as existing when one does. When the skill runs
 the audit, it passes `--from-skill`: the plugin is then known to be loaded in this session, so a plugin loaded only
-for the session counts (info finding SG112). The checks are listed in
+for the session counts (info finding SG112). It also reports what a repository's own settings make Claude Code run
+or send without the trust dialog in `claude -p` runs: hooks (SG407), base-URL, proxy or `NODE_OPTIONS` overrides
+(SG408), credential helpers (SG409) and pre-approved MCP servers (SG410), by key and event name only; and, as
+information, whether file-tool reads outside the project are refused (SG014) and whether OpenTelemetry content
+logging sends unredacted tool output to a collector (SG305). The checks are listed in
 [skills/audit/references/checks.md](skills/audit/references/checks.md).
 
 From a run on an unconfigured project (excerpt):
@@ -117,13 +121,14 @@ backup is a copy of the earlier file). It never writes through a symlink: a link
 `.claude` directory makes it exit 2, as does a file it cannot write (it then prints the command to re-run yourself,
 for example when the sandbox blocked the write). The dry run is the default. Three targets: `--target project` (`.claude/settings.json`, committed), `--target user`
 (`~/.claude/settings.json`) and `--target managed` (prints a complete `managed-settings.json` for administrators and
-writes nothing).
+writes nothing). `--target user --block-outside-reads` also turns on
+`permissions.blockReadsOutsideWorkingDirectories`, which the managed template sets for everyone.
 
 A dry run of `--target project` on a project without settings (excerpt):
 
 ```text
 .claude/settings.json (new file)
-  permissions.deny: 39 entries added
+  permissions.deny: 42 entries added
 +   Read(./.env)
 +   Read(./.env.*)
 +   Read(./**/.env)
@@ -151,7 +156,9 @@ A skill that answers "how do I give Claude this token" without the value ever en
 by name (`test -n "${NAME:+x}" && echo set`, `echo ${#NAME}`), what the hook blocks and what to do instead, macOS
 Keychain and Linux `secret-tool` wrappers, short-lived cloud logins (`aws sso login`, `gcloud auth login`,
 `az login`), GitHub Actions OIDC instead of stored cloud keys, runtime injection (`op run --`, `doppler run --`,
-`--env-file`), `${VAR}` in `.mcp.json`, and what to do after a leak ("rotate first").
+`--env-file`), `${VAR}` in `.mcp.json`, repositories, plugins and skills someone else wrote (what runs before the
+trust dialog, `claude -p` on an untrusted repository, the Rule of Two for CI), and what to do after a leak ("rotate
+first", including the case where a malicious plugin or skill ran code).
 
 For example, `/secret-guard:guide keychain` walks through storing a token with `security add-generic-password ... -w`
 (prompted, never on the command line), and a small wrapper script that reads it into one command's environment, so
@@ -244,8 +251,16 @@ are separate: a file in `allowed_paths` that a `Read` deny rule covers is still 
 - **`@file` mentions need the `Read` deny rule.** A file mentioned with `@` is inserted without a tool call, so no hook
   sees it. Only a `Read` deny rule (or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings)
   stops it. The audit reports its absence as SG002.
-- **`--safe-mode` and `--bare` unload the hooks.** `claude --safe-mode` loads no plugins, managed ones included, and
-  `claude --bare` skips installed plugins and their hooks. Deny rules and the sandbox still apply in both.
+- **`--safe-mode` and `--bare` unload the hooks.** `claude --safe-mode` loads no plugin you installed yourself, and
+  `claude --bare` runs no installed plugin's hooks. Deny rules and the sandbox still apply in both. The documentation
+  says a plugin force-enabled in managed settings keeps its hooks in `--safe-mode` from Claude Code 2.1.326; that has
+  not been tested here.
+- **A repository's own settings run without the trust dialog in `claude -p`.** Its hooks, `env` block and credential
+  helpers run with your full access, outside the sandbox, and no plugin hook can stop them. The audit names them
+  (SG407 to SG409); run `claude -p` on a repository you did not write with `--setting-sources user`.
+- **Telemetry and other plugins.** OpenTelemetry captures a tool's output before the redaction hook runs, and another
+  plugin's hook runs with the same access as secret-guard's and can rewrite settings. See
+  [docs/limits.md](docs/limits.md).
 - **Other things that turn the hooks off:**
   - `disableAllHooks: true` in a settings file (outside managed settings it spares plugins force-enabled in managed
     `enabledPlugins`);
@@ -288,12 +303,13 @@ Each of these facts is recorded with its source and check date in [docs/verified
   and optionally NVIDIA SkillSpector on the skills; shellcheck, shfmt, ruff, actionlint and zizmor. The skill scan
   runs its rules-only, offline analyzers: it is a hygiene gate that catches known-bad patterns, not proof that a skill
   is safe.
-- **Independent adversarial review.** Before the v0.1.0 tag, a reviewer who did not write the code made three passes
-  over the hooks, the audit and setup, and the documentation: bypasses of the PreToolUse hook (quoting, variables,
-  loops, globs, links, launchers, interpreters, `xargs`, path normalisation, size limits), fail-closed behaviour on
-  bad input and internal errors, the Grep rewrite and PostToolUse redaction, the audit's and setup's file handling
-  (links, hard links, values in output, backups), and over-claims in the documentation. Its findings were fixed or
-  recorded as known gaps and limits above. The review does not make the hook complete: it is still text matching.
+- **Independent adversarial review.** Before the v0.1.0 tag (not repeated for 0.2.0), a reviewer who did not write the
+  code made three passes over the hooks, the audit and setup, and the documentation: bypasses of the PreToolUse hook
+  (quoting, variables, loops, globs, links, launchers, interpreters, `xargs`, path normalisation, size limits),
+  fail-closed behaviour on bad input and internal errors, the Grep rewrite and PostToolUse redaction, the audit's and
+  setup's file handling (links, hard links, values in output, backups), and over-claims in the documentation. Its
+  findings were fixed or recorded as known gaps and limits above. The review does not make the hook complete: it is
+  still text matching.
 - **Metrics.** `dev/measure.py` records the table sizes, the block rate, the false-positive rate on the benign
   corpus, the number of known gaps and the PreToolUse latency in [dev/metrics.json](dev/metrics.json); a lower block
   rate or a new false positive fails the check. The committed file holds the current baseline.

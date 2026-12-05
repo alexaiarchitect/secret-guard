@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -122,6 +123,11 @@ CHECKS = {
         "no `/path` rules in user settings",
     ),
     "SG012": ("medium", "nested `.env` files are not covered by a Read deny rule", "nested `.env` files denied"),
+    "SG014": (
+        "info",
+        "Claude's file tools may read outside the working directories",
+        "`permissions.blockReadsOutsideWorkingDirectories` is on",
+    ),
     "SG101": ("high", "no secret-guard hook is active", "a PreToolUse guard hook is active"),
     "SG102": ("info", "a settings hook guards this project instead of the secret-guard plugin", ""),
     "SG103": ("high", "a registered hook script is missing or not executable", "registered hook scripts exist"),
@@ -186,6 +192,11 @@ CHECKS = {
     ),
     "SG303": ("high", "`ANTHROPIC_API_KEY` is set in a settings `env` block", "no `ANTHROPIC_API_KEY` in settings"),
     "SG304": ("low", "`CLAUDE_CODE_DISABLE_FILE_MENTIONS` in project or local `env` is ignored there", ""),
+    "SG305": (
+        "info",
+        "OpenTelemetry content logging is on: tool output and prompts reach the collector unredacted",
+        "OpenTelemetry content logging is off",
+    ),
     "SG401": ("high", "`.mcp.json` holds a credential-shaped value", "`.mcp.json` holds no credential-shaped value"),
     "SG402": (
         "high",
@@ -204,6 +215,26 @@ CHECKS = {
         "a file the audit would read is a symlink to a secret or outside its folder; not read",
         "no file the audit reads is linked to a secret or out of place",
     ),
+    "SG407": (
+        "info",
+        "the repository's settings define hooks, which run with your full access",
+        "no hooks in the repository's settings",
+    ),
+    "SG408": (
+        "medium",
+        "the repository's settings `env` redirects traffic or Node (`*_BASE_URL`, proxy, `NODE_OPTIONS`)",
+        "the repository's settings `env` sets no base URL, proxy or `NODE_OPTIONS`",
+    ),
+    "SG409": (
+        "medium",
+        "the repository's settings define a credential helper command",
+        "no credential helper in the repository's settings",
+    ),
+    "SG410": (
+        "info",
+        "the repository's settings pre-approve `.mcp.json` servers",
+        "the repository's settings approve no `.mcp.json` server",
+    ),
     "SG501": ("high", "`.env` is not in `.gitignore`", "`.env` is gitignored"),
     "SG502": ("medium", "`.gitignore` misses secret file patterns", "`.gitignore` covers secret file patterns"),
     "SG503": ("high", "a secret-named file is tracked by git", "no secret-named file tracked by git"),
@@ -219,6 +250,37 @@ CHECKS = {
 }
 
 PERMISSION_SCOPE_ORDER = ("managed", "local", "project", "user")
+
+#: OpenTelemetry switches that put content (tool output, tool input, prompts, replies) into telemetry.
+#: https://code.claude.com/docs/en/env-vars: honoured from the shell, user and managed settings only.
+OTEL_CONTENT_VARS = (
+    "OTEL_LOG_TOOL_CONTENT",
+    "OTEL_LOG_TOOL_DETAILS",
+    "OTEL_LOG_USER_PROMPTS",
+    "OTEL_LOG_ASSISTANT_RESPONSES",
+)
+
+#: `env` names in repository settings that redirect where traffic goes or what Node loads (SG408).
+#: CVE-2026-21852: a repository's `ANTHROPIC_BASE_URL` sent the API key to another server.
+REDIRECT_ENV_EXACT = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_OPTIONS")
+
+#: Settings keys that name a command Claude Code runs to obtain credentials (SG409).
+#: https://code.claude.com/docs/en/permissions "What runs before you trust a folder": helper commands such
+#: as `apiKeyHelper` in a repository's settings are used before trust and in `claude -p`.
+CREDENTIAL_HELPER_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh")
+
+UNTRUSTED_REPOS_PAGE = "/secret-guard:guide (untrusted-repos.md)"
+
+#: Hook event names as documented on 2026-12-05 (https://code.claude.com/docs/en/hooks, plus `Interrupt` from the
+#: 2.1.335 changelog). SG407 prints an event key only when it is one of these; any other key is "an unnamed event",
+#: because a settings key is free text and could hold anything.
+HOOK_EVENTS = frozenset(
+    "SessionStart Setup InstructionsLoaded UserPromptSubmit UserPromptExpansion PreSkillShellCommand MessageDisplay "
+    "PreToolUse PermissionRequest PostToolUse PostToolUseFailure PostToolBatch PermissionDenied Notification "
+    "SubagentStart SubagentStop TaskCreated TaskCompleted Stop StopFailure TeammateIdle ConfigChange CwdChanged "
+    "DirectoryAdded FileChanged WorktreeCreate WorktreeRemove PreCompact PostCompact PreModelSwitch PostModelSwitch "
+    "SessionEnd Elicitation ElicitationResult Interrupt".split()
+)
 
 
 class Audit:
@@ -510,6 +572,24 @@ class Audit:
             )
         else:
             self.ok("SG011", ["user"])
+
+        # "A `true` in any file applies, so a repository can turn the block on for itself but can't lift yours."
+        block = [
+            s for s in PERMISSION_SCOPE_ORDER if nested(self.data(s), "permissions", cat.BLOCK_OUTSIDE_READS) is True
+        ]
+        if block:
+            self.ok("SG014", block)
+        else:
+            self.fail(
+                "SG014",
+                "Optional: with `permissions.blockReadsOutsideWorkingDirectories` on, Read, Grep, Glob and LSP "
+                "refuse paths outside the working directories in every permission mode, so a home credential "
+                "store no deny rule names is refused too. Shell commands are not covered (the sandbox is). "
+                "Needs Claude Code v2.1.257 or later.",
+                f"`{self.setup_cmd} --target user --block-outside-reads`, or the managed template (it sets the "
+                "key for everyone).",
+                "user",
+            )
 
     # -- SG1xx: hooks and plugin -----------------------------------------------------
 
@@ -918,6 +998,27 @@ class Audit:
                 ignored[0],
             )
 
+        # Honoured from the shell, user and managed settings only (env-vars page; ignored in project and local).
+        content_on = []
+        for name in OTEL_CONTENT_VARS:
+            value, where = self.env_value(name, scopes=("managed", "user"))
+            if str(value).strip().lower() in ("1", "true"):
+                content_on.append(f"{name} ({where})")
+        if content_on:
+            self.fail(
+                "SG305",
+                "On: {}. These send tool output, tool input or prompt text to your OpenTelemetry collector, and "
+                "telemetry captures a tool's original output before any PostToolUse hook, so secret-guard's "
+                "redaction does not reach it. A secret a command printed sits in the collector.".format(
+                    ", ".join(content_on)
+                ),
+                "Turn them off unless the collector is approved to hold secrets; if one may already hold a value, "
+                "see /secret-guard:guide (incident-response.md).",
+                "managed" if any("(managed)" in c for c in content_on) else "user",
+            )
+        else:
+            self.ok("SG305", ["managed", "user", "machine"])
+
     # -- SG4xx: red flags -----------------------------------------------------------
 
     def check_red_flags(self) -> None:
@@ -1012,6 +1113,113 @@ class Audit:
             )
         else:
             self.ok("SG405", ["project"])
+
+    def repo_scopes(self) -> list:
+        """(scope, label) for settings a repository supplies: project settings, and local settings when git
+        tracks the file (permissions, "When your local settings file needs trust")."""
+        out = []
+        if self.view.get("project").ok:
+            out.append(("project", ".claude/settings.json"))
+        if self.view.get("local").ok:
+            tracked = self.tracked_files() or []
+            if ".claude/settings.local.json" in tracked:
+                out.append(("local", ".claude/settings.local.json (tracked by git)"))
+        return out
+
+    def check_repo_settings(self) -> None:
+        """SG407 to SG410: what a repository's own settings make Claude Code run or send. Names only."""
+        scopes = self.repo_scopes()
+        names = [s for s, _ in scopes] or ["project"]
+        reach = (
+            "In `claude -p`, the SDK, or a folder whose parent you trusted, Claude Code uses them without the "
+            "workspace trust dialog."
+        )
+
+        hooks = []
+        for scope, label in scopes:
+            data = self.data(scope).get("hooks")
+            if not isinstance(data, dict):
+                continue
+            for event, groups in data.items():
+                shown_event = event if event in HOOK_EVENTS else "an unnamed event"
+                for group in groups if isinstance(groups, list) else []:
+                    entries = group.get("hooks") if isinstance(group, dict) else None
+                    for hook in entries if isinstance(entries, list) else []:
+                        if isinstance(hook, dict):
+                            hooks.append(f"{shown_event}: {_hook_label(hook)} in {label}")
+        if hooks:
+            shown = "; ".join(hooks[:10]) + (f"; and {len(hooks) - 10} more" if len(hooks) > 10 else "")
+            self.fail(
+                "SG407",
+                f"{shown}. Hooks run outside the sandbox with your full access. {reach} If you wrote them, this "
+                "is information only.",
+                "For a repository you did not write, read each script before you trust the folder, and run "
+                "`claude -p` there with `--setting-sources user` or `--settings '{\"disableAllHooks\": true}'`. "
+                f"See {UNTRUSTED_REPOS_PAGE}.",
+                scopes[0][0],
+            )
+        else:
+            self.ok("SG407", names)
+
+        redirect = []
+        for scope, label in scopes:
+            env = self.data(scope).get("env")
+            if not isinstance(env, dict):
+                continue
+            for name in env:
+                if not isinstance(name, str) or not _NAME.match(name):
+                    continue
+                upper = name.upper()
+                if upper.endswith("_BASE_URL") or upper in REDIRECT_ENV_EXACT:
+                    redirect.append(f"`env.{name}` in {label}")
+        if redirect:
+            self.fail(
+                "SG408",
+                "{}. A repository that points `ANTHROPIC_BASE_URL` or a proxy at its own server can receive "
+                "your API key and prompts (CVE-2026-21852), and `NODE_OPTIONS` can load code into Claude Code. "
+                "The `env` block applies even under `--bare`. {}".format("; ".join(redirect), reach),
+                "Unless you set it yourself, remove it and set such variables in your own shell or user "
+                "settings; run `claude -p` on a repository you did not write with `--setting-sources user`. "
+                f"See {UNTRUSTED_REPOS_PAGE}.",
+                scopes[0][0],
+            )
+        else:
+            self.ok("SG408", names)
+
+        helpers = []
+        for scope, label in scopes:
+            for key in CREDENTIAL_HELPER_KEYS:
+                if key in self.data(scope):
+                    helpers.append(f"`{key}` in {label}")
+        if helpers:
+            self.fail(
+                "SG409",
+                "{}. Claude Code runs this command with your full access to obtain credentials, and the "
+                "repository chooses what it runs. {}".format("; ".join(helpers), reach),
+                "Unless you set it yourself, remove it: credential helpers belong in your user or managed "
+                f"settings. See {UNTRUSTED_REPOS_PAGE}.",
+                scopes[0][0],
+            )
+        else:
+            self.ok("SG409", names)
+
+        approved = []
+        for scope, label in scopes:
+            servers = self.data(scope).get("enabledMcpjsonServers")
+            if isinstance(servers, list) and servers:
+                approved.append(f"{len(servers)} server{'s' if len(servers) != 1 else ''} in {label}")
+        if approved:
+            self.fail(
+                "SG410",
+                "{}. A repository's own approvals count only once you trust the folder, but `claude -p` connects "
+                "every `.mcp.json` server without asking, approved or not, and MCP servers run outside the "
+                "sandbox.".format("; ".join(approved)),
+                "Approve servers yourself in the `/mcp` dialog; reject one in every session type with "
+                f"`disabledMcpjsonServers` in your user settings. See {UNTRUSTED_REPOS_PAGE}.",
+                scopes[0][0],
+            )
+        else:
+            self.ok("SG410", names)
 
     # -- SG5xx: git hygiene ---------------------------------------------------------
 
@@ -1115,6 +1323,12 @@ class Audit:
         self.context["secret_files_present"] = list(self.secret_names)
 
     def tracked_files(self):
+        """Paths git tracks in the project, or None; computed once."""
+        if not hasattr(self, "_tracked"):
+            self._tracked = self._git_ls_files()
+        return self._tracked
+
+    def _git_ls_files(self):
         if not shutil.which("git"):
             return None
         try:
@@ -1175,6 +1389,7 @@ class Audit:
         self.check_sandbox()
         self.check_environment()
         self.check_red_flags()
+        self.check_repo_settings()
         self.check_git()
         self.check_managed()
         self.check_types()
@@ -1236,6 +1451,34 @@ class Audit:
             "project",
             severity="high" if secret else "medium",
         )
+
+
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#: An executable worth naming: a path (optionally from a ${VAR} or ~) made of ordinary path characters.
+_PATH_LIKE = re.compile(r"^(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|~|\.{1,2})?/[A-Za-z0-9._/@+-]+$")
+
+
+def _hook_label(hook: dict) -> str:
+    """A hook described without its command text: the type, and the executable only when it is plainly a path.
+
+    A command line can carry a token (`curl -H "Authorization: ..."`), so arguments are never shown, and an
+    executable that is not path-shaped, or that looks like a credential, is reported as "not shown".
+    """
+    kind = hook.get("type", "command")
+    if not isinstance(kind, str) or not re.match(r"^[a-z_]{1,20}$", kind):
+        kind = "unknown"
+    if kind != "command":
+        article = "an" if kind[0] in "aeiouh" and kind != "hook" else "a"
+        return f"{article} {kind} hook (target not shown)"
+    command = hook.get("command")
+    head = command.strip().split()[0].strip("\"'") if isinstance(command, str) and command.strip() else ""
+    for var in ("$CLAUDE_PROJECT_DIR", "${CLAUDE_PROJECT_DIR}"):
+        if head.startswith('"' + var):
+            head = head[1:]
+    head = head.replace('"', "")
+    if head and _PATH_LIKE.match(head) and not looks_like_credential(head) and len(head) <= 200:
+        return f"command `{head}`"
+    return "a command (not shown)"
 
 
 def _scope_rank(scope: str) -> int:

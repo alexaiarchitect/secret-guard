@@ -1,6 +1,6 @@
 [project]
 name = "secret-guard"
-version = "0.1.0"
+version = "0.2.0"
 description = "Claude Code plugin: enforce, set up, audit and guide safe secret handling"
 requires-python = ">=3.9"
 dependencies = []

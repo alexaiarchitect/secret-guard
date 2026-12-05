@@ -5,8 +5,10 @@ to a commit you reviewed, sets its options, and ships the deny rules and the san
 without a per-repository or per-person step, and nobody can turn the parts off from their own settings.
 
 The design rule for this page: **the deny rules and the sandbox carry the guarantee; the plugin adds to it.**
-`claude --safe-mode` starts Claude Code without plugins, managed plugins included, while managed settings policy,
-including deny rules and the sandbox, still applies. Anything that must hold has to be in those settings.
+`claude --safe-mode` starts Claude Code without the plugins people install themselves, while managed settings policy,
+including deny rules and the sandbox, still applies. The documentation says the hooks of a plugin force-enabled in
+managed settings stay on in safe mode from Claude Code 2.1.326 (not tested here), and `claude --bare` runs no
+installed plugin's hooks. Anything that must hold has to be in those settings.
 
 ## 1. Choose how managed settings reach your developers
 
@@ -109,18 +111,25 @@ On a pilot machine:
 1. Run `/status` in Claude Code and check that the managed source is listed. For a file or MDM policy, `/plugin`
    should list the marketplace and `secret-guard` as installed.
 2. Run `/secret-guard:audit` in any repository. For a policy delivered as a file, the audit reads it: expected are
-   SG001 to SG013, SG101, SG201 to SG206 PASSED with scope `(managed)`, SG601 PASSED ("managed settings present"),
+   SG001 to SG014, SG101, SG201 to SG206 PASSED with scope `(managed)`, SG601 PASSED ("managed settings present"),
    SG602 PASSED if you set `allowManagedHooksOnly`, and a summary of `0 high, 0 medium`, exit code 0. Information
    items such as SG504 may remain.
 3. The audit cannot see MDM profiles or server-managed settings. With those, it reports the managed-scope checks as
    missing and SG601 as information; rely on `/status` there, or check a copy of the policy with
    `python3 skills/audit/scripts/audit.py <repo> --managed-dir <folder holding managed-settings.json>`.
 4. Ask Claude to show `.env` in a test repository: the call must be denied. Then start `claude --safe-mode` and ask
-   again: it must still be denied, by the managed deny rule this time, which shows the guarantee does not depend on
-   the plugin.
+   again: it must still be denied, by the managed deny rule (and, from Claude Code 2.1.326, possibly also by the
+   force-enabled plugin's hook), which shows the guarantee does not depend on the plugin.
+
+The template also sets `permissions.blockReadsOutsideWorkingDirectories: true`: Claude's file tools then refuse reads
+outside the working directories for everyone, and developers add a folder with `/add-dir`. Remove the key before
+deploying if that is too strict. `templates/README.md` lists further optional locks on where plugins, skills and
+hooks may come from (`strictKnownMarketplaces`, `disableSideloadFlags`, `strictPluginOnlyCustomization`), each with
+its side effect. Before Claude Code 2.1.260, a Team or Enterprise session with an old stored API key could start
+without server-managed policy (CVE-2026-103012); endpoint-managed files and MDM were not affected.
 
 Sources: https://code.claude.com/docs/en/managed-settings, https://code.claude.com/docs/en/server-managed-settings,
 https://code.claude.com/docs/en/plugins/org, https://code.claude.com/docs/en/plugins/mods/admin,
 https://code.claude.com/docs/en/sandboxing, https://code.claude.com/docs/en/cli-reference (`--safe-mode`),
-https://code.claude.com/docs/en/changelog (2.1.331), and [verified.md](verified.md) entries O1, O3, O4, O5, O6, B6,
-B7, B15.
+https://code.claude.com/docs/en/changelog (2.1.331), https://code.claude.com/docs/en/debug-your-config, and
+[verified.md](verified.md) entries O1, O3, O4, O5, O6, B6, B7, B15, N2, N5, N8.

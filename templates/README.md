@@ -33,6 +33,9 @@ settings are the part you, your team or your administrator put in place.
   disturb Claude Code itself. The hooks still guard them.
 - `Read(//run/secrets/**)` and `Read(//var/run/secrets/**)` cover where Docker and Kubernetes mount secrets;
   `//` is the absolute form, valid in every scope.
+- `Read(//proc/**/environ)` covers a process's environment on Linux (`/proc/self/environ`, `/proc/<pid>/environ`).
+  Claude Code refuses those reads itself since 2.1.128 and the hook blocks them, but a deny rule still holds where
+  hooks do not load (`--bare`).
 - Top-level `secrets/` and `.secrets/` only: a source folder named `secrets` deeper in the tree is ordinary code.
 - `*.bak-*` is in the `.gitignore` lines because setup's backups hold a full copy of the earlier settings file,
   `env` values included.
@@ -53,6 +56,7 @@ names your developers export.
 | `...source.ref` | Pins the marketplace to a reviewed commit; a SHA needs Claude Code v2.1.324 or later | https://code.claude.com/docs/en/plugins/marketplace-reference ("Source objects in settings", `ref`) |
 | `enabledPlugins."secret-guard@alexaiarchitect-secret-guard": true` | Force-enables the plugin; also what exempts its hooks from `allowManagedHooksOnly` | https://code.claude.com/docs/en/plugins/org; https://code.claude.com/docs/en/settings-reference ("What runs under `allowManagedHooksOnly`") |
 | `permissions.deny`, `permissions.ask` | The rules; managed rules cannot be overridden by any other scope | https://code.claude.com/docs/en/permissions; https://code.claude.com/docs/en/managed-settings ("Deploy a managed settings file") |
+| `permissions.blockReadsOutsideWorkingDirectories` | Claude's file tools (Read, Grep, Glob, LSP) refuse reads outside the working directories in every permission mode; Claude Code's own files stay readable; shell commands are not covered (the sandbox is). Needs v2.1.257+. Developers add a folder with `/add-dir`; remove the key before deploying if that is too strict | https://code.claude.com/docs/en/settings-reference (`permissions.blockReadsOutsideWorkingDirectories`, scope "Any file") |
 | `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands` | Strict sandbox; a managed `false` for `allowUnsandboxedCommands` makes it admin-required | https://code.claude.com/docs/en/sandboxing ("Enforce sandboxing with managed settings") |
 | `sandbox.credentials.files`, `sandbox.credentials.envVars` | Deny or mask credential files and variables inside the sandbox; there is no built-in list | https://code.claude.com/docs/en/settings-reference (`sandbox.credentials`) |
 | `sandbox.network.allowedDomains`, `sandbox.network.tlsTerminate` | Network allowlist; TLS termination is experimental and required by `mask` | https://code.claude.com/docs/en/settings-reference (`sandbox.network.*`); https://code.claude.com/docs/en/sandboxing ("Mask credentials") |
@@ -65,9 +69,23 @@ Deploy the file at `/Library/Application Support/ClaudeCode/managed-settings.jso
 https://code.claude.com/docs/en/server-managed-settings. Server-managed delivery of `mask` or `tlsTerminate`
 shows users an approval dialog. Check the result on one machine with `/status` before rolling out.
 
-Optional additions not in the template: `permissions.disableBypassPermissionsMode: "disable"`,
-`allowManagedHooksOnly: true` (keep the force-enable above, or the plugin's hooks stop),
-`sandbox.network.allowManagedDomainsOnly: true`.
+Optional additions not in the template, each with its side effect:
 
-Sources: the Claude Code documentation pages linked above, as downloaded on 2026-11-30 for Claude Code 2.1.332,
-and `docs/verified.md` in this repository.
+| Key | What it does | Side effect |
+|---|---|---|
+| `permissions.disableBypassPermissionsMode: "disable"` | removes bypass mode | nobody can use `--dangerously-skip-permissions` |
+| `allowManagedHooksOnly: true` | only managed hooks and force-enabled plugins' hooks run | keep the force-enable above, or secret-guard's hooks stop; every user, project and other plugin hook stops |
+| `sandbox.network.allowManagedDomainsOnly: true` | only the managed domain list counts | developers cannot add hosts for their own tools |
+| `strictKnownMarketplaces` (alias `allowedMarketplaces`) or `blockedMarketplaces` | plugins may come only from the listed marketplace sources, or never from the blocked ones | an allowlist must name this marketplace's source too; `[]` blocks every source, the official one included; it does not cover `--plugin-dir` or entries inside an allowed marketplace |
+| `disableSideloadFlags` (managed only) | rejects `--plugin-dir`, `--plugin-url`, `--agents`, folders in `CLAUDE_CODE_PLUGIN_DIRS`, and `--mcp-config` unless every server in it is an in-process SDK entry | developers cannot load a plugin, agent or MCP config for one run, this plugin's checkout included, without a change to policy |
+| `strictPluginOnlyCustomization` | blocks skills, agents, hooks and MCP servers from user and project sources (`true`, or a list such as `["hooks"]`) | a repository's own `.claude/settings.json` hooks and skills, and each developer's own `~/.claude` ones, stop loading, including ones the team relies on; customisation must ship as plugins. It does not restrict which plugins are installed |
+
+Third-party plugins and skills are code: since 2.1.337 `/plugin install <git address>` installs one from any git
+address and loads it at once, and in 2026 real malware was published as "improved" copies of popular skills
+(AIR Security, "TrojanPony", 2026-11-26). The marketplace locks above are the managed answer (the docs do not
+yet say how the new git-address form meets `strictKnownMarketplaces`; check it with `/status` and a test install
+before relying on it); the guide's `untrusted-repos.md` covers the rest. Sources: https://code.claude.com/docs/en/plugins/org ("Restrict what users
+can install", "Plan for what managed settings can't enforce") and https://code.claude.com/docs/en/plugins/security.
+
+Sources: the Claude Code documentation pages linked above, as downloaded on 2026-11-30 for Claude Code 2.1.332
+(the 0.2.0 additions on 2026-12-05 for 2.1.337), and `docs/verified.md` in this repository.

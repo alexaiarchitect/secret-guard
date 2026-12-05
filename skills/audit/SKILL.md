@@ -2,18 +2,19 @@
 name: audit
 description: >-
   Read-only audit of how a project, a machine and an organisation keep secrets
-  out of Claude Code sessions. Checks Read deny rules for .env files, secrets/,
-  private keys and home credential stores, env-dump and network deny rules,
-  the secret-guard hook and its self-test, the sandbox, the subprocess env
-  scrub, credential-shaped values in .mcp.json, settings env and CLAUDE.md,
-  .gitignore coverage, and managed-settings locks. Reports each finding with a
-  stable SG id, a severity, the scope that failed or satisfied it, and the
-  exact fix. Use when the user says "audit my secrets setup", "is this project
-  safe from leaking .env", "check my Claude Code security settings", "why can
-  Claude read my .env", or after running setup to verify it. Don't use to
-  change any file (use /secret-guard:setup), to learn how to store or inject a
-  secret (use /secret-guard:guide), or to read or check a secret's value: the
-  audit never opens secret files.
+  out of Claude Code sessions. Checks Read deny rules for .env, secrets/, keys
+  and home credential stores, env-dump and network deny rules, the
+  secret-guard hook and its self-test, the sandbox, the env scrub,
+  credential-shaped values in .mcp.json, settings env and CLAUDE.md, hooks,
+  base-URL or proxy overrides and credential helpers in a repository's own
+  settings, telemetry content logging, .gitignore and managed-settings locks.
+  Reports each finding with a stable SG id, severity, scope and exact fix. Use
+  when the user says "audit my secrets setup", "is this project safe from
+  leaking .env", "check my Claude Code security settings", "why can Claude
+  read my .env", "what does this repo's .claude config run", or after setup
+  to verify it. Don't use to change any file (use /secret-guard:setup), to
+  learn how to store or inject a secret (use /secret-guard:guide), or to read
+  or check a secret's value: the audit never opens secret files.
 argument-hint: "[project-dir] [--json]"
 allowed-tools: Read, Grep, Glob, AskUserQuestion, Bash(python3 *)
 license: Apache-2.0
@@ -106,8 +107,14 @@ do not follow it yourself either.
 - **The hook is text matching, not a boundary.** A passing SG101 does not make
   the sandbox findings optional: the sandbox is what holds against a script that
   opens `.env` itself.
-- **Info is advice.** SG504 (gitleaks) and SG601 (no managed settings) do not
+- **Info is advice.** SG504 (gitleaks), SG601 (no managed settings), SG014
+  (reads outside the working directories) and SG305 (telemetry content) do not
   fail the audit; offer them, do not insist.
+- **Repository settings run without trust.** SG407 to SG410 report what a
+  repository's own settings make Claude Code run or send, by name only. Ask
+  whether the user wrote them; if not, point to `/secret-guard:guide`
+  (untrusted-repos.md). Never open a hook script or helper to "check" it for
+  the user: report its path and let them read it.
 - **Never quote a value.** When reporting SG401–SG403, repeat the key name, the
   location and the length the audit printed, nothing more, and tell the user to
   rotate a value that was ever committed or pasted.
