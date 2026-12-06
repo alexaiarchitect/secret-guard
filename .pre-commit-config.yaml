@@ -16,7 +16,8 @@ repos:
       - id: end-of-file-fixer
         exclude: ^tests/hook_cases/.*\.tsv$
       - id: trailing-whitespace
-        exclude: ^tests/hook_cases/.*\.tsv$
+        # compiled.sh is generated; its command-prefix lists end in a significant space.
+        exclude: ^(tests/hook_cases/.*\.tsv|hooks/patterns/compiled\.sh)$
       - id: check-yaml
       - id: check-json
       - id: check-added-large-files
