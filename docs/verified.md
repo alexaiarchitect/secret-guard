@@ -7,7 +7,9 @@ that shape the design".
 - **Checked:** each entry carries its own date. On 2026-12-05, Claude Code 2.1.337 (`claude --version`), every
   quote below was searched for again in a fresh download of the pages it cites: entries marked "(quotes re-matched)"
   still match word for word; entries whose wording changed were re-quoted, with the old wording kept as "Was". The
-  local experiments, the CI table and the demo-hook findings were not re-run and keep their 2026-11-30 date.
+  local experiments, the CI table and the demo-hook findings were not re-run and keep their 2026-11-30 date. On
+  2026-12-06, Claude Code 2.1.340, P2 was re-quoted and the "Added for 0.3.0" entries (N11 to N19) were recorded
+  from the pages and changelog lines they cite; the other entries were not re-checked that day.
 - **Source snapshot:** the Claude Code documentation at https://code.claude.com/docs/en/ downloaded on 2026-11-30, and
   again on 2026-12-05 for the re-check and the "Added for 0.2.0" entries (N1 to N10).
   Every quote below was found by searching that snapshot (Markdown link targets are dropped from quotes, and `...`
@@ -84,11 +86,17 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### P2. Hooks fail open unless `onFailure` is `"block"`
 
-- **Status:** changed since the brief · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** changed since the brief · **Checked:** 2026-12-06, Claude Code 2.1.340
 - **Source:** https://code.claude.com/docs/en/hooks
-- **Quote:** "**Non-blocking error**: your hook exits with any other code, or fails in some other way, such as not
-  starting or printing invalid JSON. The action goes ahead, except for hooks whose failure blocks the action, for
-  example a hook with `onFailure` set to `"block"`."
+- **Quote (2026-12-06, 2.1.340):** "**Non-blocking error**: your hook exits with any other code, or fails in some
+  other way, such as failing to start or printing invalid JSON. The action proceeds unless the hook is one whose
+  failure blocks the action, such as a hook with its `onFailure` field set to `"block"`. When a `PreToolUse` hook
+  fails and the call proceeds, look for a `<hook name> hook failed` notice ..."
+- **Was (2026-12-05):** "**Non-blocking error**: your hook exits with any other code, or fails in some other way, such
+  as not starting or printing invalid JSON. The action goes ahead, except for hooks whose failure blocks the action,
+  for example a hook with `onFailure` set to `"block"`."
+- **Exception:** a plugin's `UserPromptSubmit` hook whose exit 2 comes with blank stdout and a missing-file message on
+  stderr is not blocking; see [N12](#n12-a-plugins-userpromptsubmit-hook-that-cannot-find-its-files-does-not-block).
 - **Quote:** "To block the action instead, set `"onFailure": "block"` on a `command`, `http`, or `mcp_tool` hook.
   Requires Claude Code v2.1.295 or later."
 - **Quote (timeouts):** "On `PreToolUse`, a timed-out `command`, `http`, or `mcp_tool` hook doesn't block the tool
@@ -96,7 +104,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 - **Quote (exec form):** "`args` ... When present, `command` is resolved as an executable and spawned directly with
   `args` as the argument vector, with no shell involved."
 - **Consequence:** every guard handler sets `onFailure: "block"`, exec-form `args` and an explicit `timeout`, and the
-  scripts keep `trap 'exit 2' ERR`.
+  scripts keep `trap 'exit 2' ERR`. From 0.3.0 the UserPromptSubmit hook reports its own failures as a block decision
+  on stdout instead of exit 2 (N12).
 
 ### P3. Matcher `*` covers every tool; Grep and Glob are off by default
 
@@ -112,7 +121,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### P4. `@file` mentions bypass PreToolUse `Read` hooks
 
-- **Status:** changed since the brief (not covered there) · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** changed since the brief (not covered there) · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/hooks
 - **Quote:** "By default, files you reference with `@` in your prompt are added without any tool call. Claude Code
   inserts their contents while building the prompt, so no PreToolUse hook fires for them, including hooks matching
@@ -157,7 +167,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### P7. Plugin options are read from user or managed settings only
 
-- **Status:** confirmed · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** confirmed · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/settings-reference
 - **Quote:** "`pluginConfigs` ... **Scope**: `User or managed`" and "Claude Code writes this key to your user settings
   when you fill in the dialog".
@@ -184,7 +195,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### P9. Plugin layout, root variable and local loading (brief "Verify first" 1)
 
-- **Status:** confirmed · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** confirmed · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/plugins/manifest-reference
 - **Quote:** "Manifest | `.claude-plugin/plugin.json` | Plugin metadata and configuration. Optional"; "Hooks |
   `hooks/hooks.json` | Hook configuration"; "Commands | `commands/` | Flat Markdown command files. Prefer `skills/`
@@ -265,7 +277,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### O3. Organizations force-enable, pin and configure centrally
 
-- **Status:** confirmed, with a nuance (gateway delivery) · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** confirmed, with a nuance (gateway delivery) · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/plugins/org
 - **Quote:** "`enabledPlugins` | `true` force-enables, `false` blocks at every scope and hides the plugin".
 - **Source:** https://code.claude.com/docs/en/server-managed-settings
@@ -309,7 +322,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### O6. Cloud sessions ignore user-scope plugins and repository marketplaces
 
-- **Status:** confirmed · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** confirmed · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/cloud-environments
 - **Quote:** "Plugins enabled only in your user settings | No" and "Marketplaces declared in your repo's
   `.claude/settings.json` | No, in an Anthropic-hosted environment".
@@ -320,7 +334,8 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
 
 ### O7. The env scrub keeps GitHub tokens
 
-- **Status:** changed since the brief (now documented) · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** changed since the brief (now documented) · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/env-vars
 - **Quote:** "`GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` | Leaves it in place, so that
   `gh` and scripts that call the GitHub API keep working"
@@ -437,7 +452,8 @@ pages; each needs its URL and quote added here when the CI lane (build step 2) r
 
 #### B7. Useful managed keys
 
-- **Status:** confirmed · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** confirmed · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/settings-reference
 - **Quote:** `permissions.disableBypassPermissionsMode`: "**Type**: the string `"disable"`".
 - **Quote:** rows exist for `allowManagedHooksOnly` ("Run only the hooks your organization deploys"),
@@ -450,7 +466,8 @@ pages; each needs its URL and quote added here when the CI lane (build step 2) r
 
 #### B8. Exit codes
 
-- **Status:** changed since the brief (see P2) · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** changed since the brief (see P2) · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
 - **Source:** https://code.claude.com/docs/en/hooks
 - **Quote:** "**Blocking error**: your hook exits 2. On events that can block, Claude Code stops the action." and
   "**Success**: your hook exits 0."
@@ -484,11 +501,16 @@ pages; each needs its URL and quote added here when the CI lane (build step 2) r
   and WSL2**: the sandbox relies on `bubblewrap` and `socat`"; "On native Windows, Claude Code runs commands
   unsandboxed."
 
-#### B12. No built-in credential list
+#### B12. A built-in credential list (since 2.1.341)
 
-- **Status:** confirmed · **Checked:** 2026-12-05, Claude Code 2.1.337 (quotes re-matched)
+- **Status:** changed: there is now a built-in list (see N23) · **Checked:** 2026-12-10, Claude Code 2.1.341
 - **Source:** https://code.claude.com/docs/en/sandboxing
-- **Quote:** "There is no built-in credential deny list, so only the files and variables you list are restricted."
+- **Quote:** "On macOS, Linux, and WSL2, the sandbox hides these credential locations from sandboxed commands by
+  default. ... Requires Claude Code v2.1.341 or later. Some Claude Desktop sessions leave these locations readable."
+- **Was (2026-12-05):** "There is no built-in credential deny list, so only the files and variables you list are
+  restricted."
+- **Consequence:** setup's `credentials.files` deny entries stay: they cover older versions, Desktop sessions that
+  leave the locations readable, a `preset` of `"none"`, and stores the built-in list does not name.
 
 #### B13. The sandbox wraps shell commands; hooks, MCP servers and `apiKeyHelper` run outside
 
@@ -627,8 +649,9 @@ Facts the 0.2.0 audit checks, setup keys and guide pages rest on. Source snapsho
 - **Quote:** "Claude Code doesn't refuse shell commands the same way".
 - **Quote (scope):** "**Scope**: `Any file`. A `true` in any file applies, so a repository can turn the block on for
   itself but can't lift yours."
-- **Consequence:** setup offers it for user settings (`--block-outside-reads`); the managed template sets it; audit
-  SG014 (info).
+- **Consequence:** setup offers it for user settings (`--block-outside-reads`); audit SG014 (info). From 0.3.0 the
+  managed template no longer sets it: it is an optional managed lock in templates/README.md, because it also stops
+  file tools reading outside the working directories (other repositories, `~/.claude` files).
 
 ### N3. Telemetry captures a tool's output before PostToolUse hooks
 
@@ -718,6 +741,210 @@ Facts the 0.2.0 audit checks, setup keys and guide pages rest on. Source snapsho
 - **Quote:** "To discard a settings change, undo it on disk and restart each running session."
 - **Consequence:** secret-guard ships no ConfigChange hook (owner decision for 0.2.0); a plugin hook that rewrites
   settings is documented in docs/limits.md, with the managed lockdown keys (N5) as the control.
+
+---
+
+## Added for 0.3.0 (checked 2026-12-06, Claude Code 2.1.340)
+
+Facts the 0.3.0 hook changes, templates and documentation rest on. Source snapshot: the pages and the changelog below,
+read on 2026-12-06 (`claude --version`: 2.1.340). Changelog lines are quoted with their version number. Nothing in
+this section was tested live unless the entry says so.
+
+### N11. A hook's `updatedInput` in auto mode can be refused
+
+- **Status:** confirmed (documentation); secret-guard's behaviour in auto mode tested once, see N21 · **Checked:**
+  2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/hooks (section "PreToolUse `updatedInput` in auto mode")
+- **Quote:** "When your hook returns `updatedInput` with no `permissionDecision` in auto mode, Claude Code can deny the
+  changed call. The server reviewed the input Claude wrote, not the input your hook returned."
+- **Source:** https://code.claude.com/docs/en/changelog
+- **Quote (2.1.339):** "Added a warning about what will change for hooks that edit tool input after auto mode's
+  built-in safety check ends"
+- **Quote (2.1.340):** "Fixed auto mode refusing many actions that one of your hooks had changed"
+- **Consequence:** the Grep tool rewrite (`updatedInput` with negated globs and no `permissionDecision`) can be
+  refused in auto mode. A refusal fails closed: the search does not run, so nothing leaks, but the user loses the
+  search. One live run (N21) found the rewrite applied, not refused; docs/limits.md still names the refusal.
+
+### N12. A plugin's `UserPromptSubmit` hook that cannot find its files does not block
+
+- **Status:** confirmed (documentation; paraphrased, no exact quote recorded) · **Checked:** 2026-12-06, Claude Code
+  2.1.340
+- **Source:** https://code.claude.com/docs/en/hooks (exit code handling)
+- **Paraphrase:** for a `UserPromptSubmit` hook that a plugin supplies, an exit 2 whose stdout is blank and whose
+  stderr contains `No such file` or `can't open` is treated as a non-blocking error, so the prompt goes ahead. This
+  covers a plugin whose files disappeared during a session (uninstalled or moved).
+- **Consequence:** from 0.3.0, `hooks/user-prompt-submit.sh` turns every failure it can catch (no JSON parser, a
+  missing pattern file, input it cannot parse, a script error) into `{"decision":"block","reason":...}` on stdout with
+  exit 0, so its stdout is never blank when it fails. PreToolUse and PostToolUse keep exit 2 with
+  `onFailure: "block"`. The case the hook cannot handle is bash itself failing to open the script: then stdout is
+  blank and the prompt goes ahead (docs/limits.md).
+
+### N13. Plugins turned off by an update in 2.1.339
+
+- **Status:** confirmed (changelog) · **Checked:** 2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/changelog
+- **Quote (2.1.340):** "Fixed some plugins being turned off by an update (regression in 2.1.339)"
+- **Consequence:** README and docs/deploy-individual.md ask for 2.1.340 or later and a check with
+  `claude plugin list` that secret-guard is still enabled.
+
+### N14. `/plugin install` installs at user scope right away; open sessions load new plugins
+
+- **Status:** confirmed (changelog) · **Checked:** 2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/changelog
+- **Quote (2.1.339):** "Changed `/plugin install <name>@<marketplace>` to install at user scope right away when you
+  type it, instead of opening the details screen"
+- **Quote (2.1.339):** "Changed open sessions to load newly installed plugins on their own"
+- **Consequence:** the install steps in README and docs/deploy-individual.md no longer mention a details screen or a
+  restart.
+
+### N15. Organisation changes in 2.1.340
+
+- **Status:** confirmed (changelog) · **Checked:** 2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/changelog
+- **Quote (2.1.340):** "Gateway: Added `managed.require_loaded_settings`, which refuses requests from people whose
+  Claude Code hasn't loaded your organization's settings"
+- **Quote (2.1.340):** "Changed Claude Code to usually stop when a Team or Enterprise login expires, instead of
+  continuing on a saved Console sign-in"
+- **Quote (2.1.340):** "Added warnings when a plugin that your organization set up can't be installed"
+- **Quote (2.1.340):** "Changed plugins from third-party marketplaces: most edits to a plugin's marketplace listing now
+  reach you only with a new version or a reinstall"
+- **Consequence:** docs/deploy-organization.md names them; docs/improvement-loop.md bumps the plugin version whenever
+  the marketplace listing changes.
+
+### N16. Edits to a plugin from a local marketplace folder ask first
+
+- **Status:** confirmed (changelog); not tested · **Checked:** 2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/changelog
+- **Quote (2.1.339):** "Changed edits to a plugin loaded from a local marketplace folder to ask first in default and
+  accept edits modes"
+- **Consequence:** docs/limits.md: an edit to the plugin's own files (its hooks or patterns) asks in those two modes
+  only; other permission modes, and writes from a Bash command, are not covered by this change.
+
+### N17. Sending files to a connector (beta)
+
+- **Status:** confirmed (documentation); whether deny rules or hooks cover the transfer is not documented and was not
+  tested · **Checked:** 2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/mcp (section "Send files to a connector", v2.1.333 or later)
+- **Quote:** "You see a permission prompt before the first file transfer from your computer to each connector other
+  than Google Drive, Gmail, and Microsoft 365 ... Any other file you send can go without a prompt ... That includes
+  files sent in later sessions on the same computer, and every upload to Google Drive, Gmail, and Microsoft 365."
+- **Consequence:** docs/limits.md and the guide (`mcp-config.md`) advise not to send files to a connector from a
+  project that holds secret files.
+
+### N18. A secret removed from server-managed settings stays in earlier versions
+
+- **Status:** confirmed (documentation) · **Checked:** 2026-12-06, Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/server-managed-settings (security considerations)
+- **Quote:** "When you remove a secret from a server-managed configuration, the secret stays in that configuration's
+  earlier versions. Rotate it as well."
+- **Removed from the page:** "The next server fetch restores the correct settings" (no longer documented, so the
+  plugin's documentation does not claim that a tampered local cache corrects itself).
+- **Consequence:** the guide's incident-response page says to rotate; docs/deploy-organization.md repeats it.
+
+### N19. The sandbox and denied paths reached through a symlink
+
+- **Status:** changed (the sandboxing page sentence is gone; the changelog carries the fix) · **Checked:** 2026-12-06,
+  Claude Code 2.1.340
+- **Source:** https://code.claude.com/docs/en/sandboxing
+- **Removed from the page:** "Denied paths that pass through a symlink".
+- **Source:** https://code.claude.com/docs/en/changelog
+- **Quote (2.1.299):** "Fixed sandboxed commands on macOS being able to read or write a denied path by its real
+  location when the denied path passes through a symlink"
+- **Consequence:** docs/limits.md cites 2.1.299 for the sandbox side of directory symlinks. Not tested on Linux.
+
+### N20. A `Read(./.env)` deny rule covered a file stored as `.ENV` on macOS
+
+- **Status:** tested live (one machine) · **Checked:** 2026-12-09, Claude Code 2.1.340, macOS, case-insensitive APFS
+- **Test:** `claude --bare --settings '{"permissions":{"deny":["Read(./.env)"]}}'` in a folder holding a file stored as
+  `.ENV`, asked to Read `./.ENV`. The Read was denied: "File is in a directory that is denied by your permission
+  settings." A control run without the rule read the file.
+- **Consequence:** on macOS the rule covered the `.ENV` spelling in this test. A case-sensitive file system (most
+  Linux setups) was not tested; there `.ENV` and `.env` are different files and the hook, which matches names
+  case-insensitively, is the layer that catches the other spelling.
+
+### N21. The Grep rewrite was applied in auto mode
+
+- **Status:** tested live (one run) · **Checked:** 2026-12-09, Claude Code 2.1.340
+- **Test:** `claude -p --permission-mode auto --tools Grep --plugin-dir <secret-guard>` on a project with `.env` and
+  `secrets/` next to `src/` (the init message reported `permissionMode` auto). The hook's `updatedInput` (negated
+  globs) was applied and the search ran, returning only `src/` matches; nothing was refused.
+- **Consequence:** one run, not a guarantee: the documentation (N11) still says auto mode can deny a changed call,
+  and docs/limits.md keeps that limit with this result next to it.
+- **Later (2.1.341):** the changelog adds "Fixed auto mode denying some actions on models such as Sonnet 5.5 and
+  Haiku 5.5" (see N26); the N21 run did not record which model answered.
+
+## Added after Claude Code 2.1.341 (checked 2026-12-10)
+
+Changelog quotes are from https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md, section
+2.1.341; documentation quotes from the pages named in each entry.
+
+### N22. `customHeadersHelper` is a helper command, documented for user or managed settings
+
+- **Status:** confirmed (changelog and settings index); not tested · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Quote (changelog 2.1.341):** "Added `customHeadersHelper`, a setting for a command that adds HTTP headers to model
+  requests, for gateways that need a short-lived token"
+- **Source:** https://code.claude.com/docs/en/settings-reference (settings index)
+- **Quote:** `customHeadersHelper` · "User or managed" · "Generate rotating HTTP headers for a [gateway] with your own
+  command" (the same index lists `apiKeyHelper` and `awsCredentialExport` as "Any file").
+- **Consequence:** a repository's `customHeadersHelper` should not run, but audit SG409 reports it by name (never the
+  value) with that note, as it does `apiKeyHelper`.
+
+### N23. Sandboxed commands no longer read saved logins by default
+
+- **Status:** confirmed (changelog and documentation); not tested · **Checked:**
+  2026-12-10, Claude Code 2.1.341 (quotes re-matched; the live page now wraps some words in links)
+- **Quote (changelog 2.1.341):** "Changed sandboxed commands to no longer read saved SSH, cloud and similar logins by
+  default; allow one with `sandbox.filesystem.allowRead`, or all with `sandbox.credentials.preset` set to `"none"`"
+- **Quote (changelog 2.1.341, Desktop administrators):** "hiding saved logins is paused in Desktop, except with
+  telemetry off, or on third-party providers where Claude Code's own settings turn on the sandbox"; "to keep access,
+  set `sandbox.credentials.preset` to `"none"` in managed settings; without `parentSettingsBehavior: "merge"`, any
+  setting there turns the sandbox off"
+- **Source:** https://code.claude.com/docs/en/sandboxing
+- **Quote:** "To turn the whole list off, set `sandbox.credentials.preset` to `"none"`." The page lists SSH ("`~/.ssh`
+  except `known_hosts`, `allowed_signers`, and up to 100 `*.pub` files"), AWS, Google Cloud, Azure, Okta, Vault,
+  Terraform, GnuPG and Claude Code's sign-in token files, and says Claude Code "honors `preset`, and an `allowRead`
+  entry for one of these locations, only from user settings, managed settings, and the `--settings` flag".
+- **Source:** https://code.claude.com/docs/en/settings-reference · `sandbox.credentials.preset` · "User or managed"
+- **Consequence:** a new layer under setup's `credentials.files` deny entries. secret-guard's templates never set
+  `preset`; audit SG211 (low) reports `"none"` in any scope (project and local copies as ignored there).
+
+### N24. Managed file and MDM rules no longer ignored when server settings hold nothing valid
+
+- **Status:** confirmed (changelog); not tested · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Quote (changelog 2.1.341):** "Fixed MDM and `managed-settings.json` rules, except `cleanupPeriodDays`, being
+  ignored when server settings hold nothing valid; they can now stop startup (`sandbox.failIfUnavailable`)"
+- **Consequence:** docs/deploy-organization.md asks organisations that mix server-managed settings with a file or MDM
+  policy to require 2.1.341 or later.
+
+### N25. Settings edits by another program and mistyped rules
+
+- **Status:** confirmed (changelog); not tested · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Quote (changelog 2.1.341):** "Fixed Claude Code sometimes undoing another program's edit to `settings.json`, and
+  deleting mistyped permission rules before it could warn you about them"
+- **Consequence:** setup writes `settings.json` while Claude Code runs; the README advises 2.1.341 or later, or
+  running the audit again after setup.
+
+### N26. Auto mode on Sonnet 5.5 and Haiku 5.5
+
+- **Status:** confirmed (changelog); not tested · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Quote (changelog 2.1.341):** "Fixed auto mode denying some actions on models such as Sonnet 5.5 and Haiku 5.5"
+- **Consequence:** one more reason the Grep rewrite in auto mode (N11, N21) is a moving target; docs/limits.md keeps
+  it as a limit.
+
+### N27. Force-enabled plugin hooks can be edited from the user's plugin copy
+
+- **Status:** confirmed (documentation, new subsection); not tested · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Source:** https://code.claude.com/docs/en/settings-reference ("Make force-enabled plugin hooks harder to edit",
+  under `allowManagedHooksOnly`)
+- **Quote:** "If your managed settings force-enable a plugin, developers can edit its hooks when Claude Code runs it from a
+  copy in their `~/.claude/plugins` directory. Plugins from a remote marketplace run from that copy."
+- **Quote (one of the two setups):** "Keep the hook in a plugin: on each machine, deploy the plugin's marketplace to a
+  directory that only an administrator can write to, parent directories included. Declare that directory by
+  absolute path in the managed `extraKnownMarketplaces` setting, and list the plugin in the marketplace by relative
+  path so that Claude Code runs it from there."
+- **Consequence:** the organisation guide's GitHub marketplace pinned to a SHA runs secret-guard from a copy each
+  developer can edit; docs/deploy-organization.md now offers the admin-only marketplace directory, and
+  docs/limits.md says so.
 
 ---
 

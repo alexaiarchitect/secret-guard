@@ -26,14 +26,16 @@ Fixes are released as a new version and noted in `CHANGELOG.md`.
 - A tool call that reads a path the plugin documents as blocked, or dumps the environment, without being denied, in a
   configuration the documentation says is covered.
 - A hook that fails open: a crash, timeout, malformed input or missing dependency that lets a call through instead of
-  blocking it. Every internal error in a guard hook is meant to exit 2, which blocks the call.
+  blocking it. Every internal error in a guard hook is meant to block: PreToolUse and PostToolUse exit 2, and
+  UserPromptSubmit prints a block decision.
 - Any output from the plugin (hook messages, audit or setup reports, logs) that prints a secret value. Setup or audit
   output that prints a secret value is a vulnerability; they are meant to print names, key paths, counts and lengths
   only.
 - The audit or setup opening a file that holds secrets, or following a symlink or hard link into one. (The residual
   race described in `lib/secret_guard/safefs.py`, which needs a process already able to rename directories in the
   project, is a documented limit.)
-- Setup writing through a symlink.
+- Setup writing through a symlink, except to the target of a linked user settings file with `--follow-symlink`
+  after the checks it documents (a write that bypasses those checks is a vulnerability).
 - Setup removing or loosening an existing rule or setting.
 - The plugin sending data anywhere over the network.
 
@@ -43,11 +45,12 @@ The hooks are text matching, not a security boundary. Bypasses listed in `docs/l
 of the test suite (`tests/hook_cases/known_gaps.tsv`) are known and accepted, for example:
 
 - obfuscated commands (string concatenation, encoding, a script that opens the file itself, file names computed at
-  run time, directory symlinks and hard links), and names that change on the way (a secret copied or archived under
-  another name, or a name passed through a commit message and read back);
+  run time, a directory symlink created by the same command, hard links), and names that change on the way across
+  separate tool calls (a secret copied or archived under another name in one call and read in the next, or a name
+  passed through a commit message and read back);
 - the documented size, complexity, path-resolution and naming limits in `docs/limits.md` (for example a relative
-  path after a non-literal `cd`, nested `secrets/` folders, certificate-style file names, the Grep tool's `type`
-  filter);
+  path after a non-literal `cd`, nested `secrets/` folders, certificate-style file names, an `xargs` list file over
+  64 KB);
 - secret-printing tools that are not on the printer list yet (still worth reporting, as an ordinary issue);
 - running Claude Code with `--safe-mode` or `--bare`, which do not run the hooks of plugins you installed yourself
   (the documentation says a plugin force-enabled in managed settings keeps its hooks in `--safe-mode` from Claude
@@ -55,6 +58,8 @@ of the test suite (`tests/hook_cases/known_gaps.tsv`) are known and accepted, fo
 - hooks, `env` entries, credential helpers and MCP servers that a repository's own settings define, which Claude Code
   runs outside any tool call (the audit reports them as SG407 to SG410), and another plugin's hooks;
 - output captured by OpenTelemetry before the PostToolUse hook runs;
+- a plugin's UserPromptSubmit hook whose script file is gone (uninstalled or moved during a session), which Claude
+  Code treats as non-blocking; files sent to an MCP connector (beta), which the documentation does not say hooks see;
 - a user-installed mod overriding a hook's decision on a machine without managed settings;
 - anything the Claude Code sandbox and permission deny rules are documented to cover but the hooks alone do not.
 

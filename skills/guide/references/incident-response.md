@@ -50,6 +50,10 @@ finish what you need first. If `~/.claude/history.jsonl` is a symlink, `claude p
 
 Do not ask Claude to search the transcripts for the value: that search would put it back into a new transcript.
 
+A secret that was put into an organisation's server-managed settings (set on claude.ai) is not gone when the
+administrator deletes it: the documentation says it "stays in that configuration's earlier versions. Rotate it as
+well." Rotating is the fix there too; keep only variable names in managed settings.
+
 ## If a plugin or skill you installed ran code
 
 When the exposure came from a plugin, skill or MCP server that turned out to be malicious, the value is not only in
@@ -88,5 +92,6 @@ https://code.claude.com/docs/en/cli-reference (`claude purge`); `claude purge --
 the Claude Code changelog (2.1.334, purge and a symlinked history file); https://code.claude.com/docs/en/hooks and
 https://code.claude.com/docs/en/env-vars (telemetry captures output before PostToolUse; `OTEL_LOG_*`);
 https://www.air.security/blog-posts/trojanpony (recovery after a malicious skill, 2026-11-26);
-https://code.claude.com/docs/en/hooks (a blocked prompt still lands in local files); docs/verified.md entries B21 and
-P5, and skills/audit/references/checks.md in this plugin.
+https://code.claude.com/docs/en/hooks (a blocked prompt still lands in local files);
+https://code.claude.com/docs/en/server-managed-settings (a removed secret stays in earlier versions, checked
+2026-12-06); docs/verified.md entries B21, P5 and N18, and skills/audit/references/checks.md in this plugin.

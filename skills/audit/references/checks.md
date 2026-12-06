@@ -28,7 +28,7 @@ listed separately as `existing` / "Exists here".
 | SG011 | medium | no `Read(/x)`-style rule in user settings | rewrite as `~/x` or `//x` |
 | SG012 | medium | `Read` denied for nested `app/.env` and `app/.env.production` | `Read(./**/.env)`, `Read(./**/.env.*)` |
 | SG013 | medium | `Read` denied for a top-level `.secrets/` and for `.htpasswd` at any depth | `Read(./.secrets/**)`, `Read(./**/.htpasswd)` |
-| SG014 | info | `permissions.blockReadsOutsideWorkingDirectories` is `true` in some scope (a `true` in any file applies; v2.1.257+); optional | setup `--target user --block-outside-reads`, or the managed template |
+| SG014 | info | `permissions.blockReadsOutsideWorkingDirectories` is `true` in some scope (a `true` in any file applies; v2.1.257+); optional | setup `--target user --block-outside-reads`, or managed settings (`--target managed --block-outside-reads`) |
 
 ## SG1xx: hooks and the plugin
 
@@ -59,6 +59,7 @@ listed separately as `existing` / "Exists here".
 | SG208 | medium | a `mask` entry in user or managed settings has `tlsTerminate` beside it | add `tlsTerminate: {}` (experimental) |
 | SG209 | medium | `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands` hold booleans in every scope (setup never rewrites another type; it warns) | set true or false by hand |
 | SG210 | medium | every `sandbox.credentials` entry has mode `deny` or `mask` (entries are named by index, never by value) | fix the mode by hand |
+| SG211 | low | no scope sets `sandbox.credentials.preset` to `"none"`, which since Claude Code 2.1.341 lets sandboxed commands read saved SSH, cloud and similar logins again (honoured from user and managed settings; a project or local value is reported as ignored) | remove it; re-allow one location with `sandbox.filesystem.allowRead` in user settings |
 
 ## SG3xx: environment
 
@@ -96,7 +97,7 @@ the settings yourself, the info findings need no action.
 |---|---|---|---|
 | SG407 | info | no `hooks` in repository-supplied settings | review each script; `claude -p` with `--setting-sources user` or `--settings '{"disableAllHooks": true}'` (guide: untrusted-repos.md) |
 | SG408 | medium | no repository `env` entry named `*_BASE_URL`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NODE_OPTIONS` (any case) | remove it unless you set it; set such variables in your shell or user settings |
-| SG409 | medium | no `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` or `gcpAuthRefresh` in repository settings | move credential helpers to user or managed settings |
+| SG409 | medium | no `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh` or `customHeadersHelper` in repository settings (`customHeadersHelper` is documented for user or managed settings only, and is reported anyway) | move credential helpers to user or managed settings |
 | SG410 | info | no `enabledMcpjsonServers` in repository settings (counted, not named) | approve servers yourself; `disabledMcpjsonServers` rejects one everywhere |
 
 ## SG5xx: git hygiene

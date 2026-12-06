@@ -10,7 +10,13 @@ saves a timestamped copy next to it. A settings file with comments, invalid
 JSON, numbers JSON cannot hold (Infinity), duplicate keys or invalid Unicode is
 refused (exit 2), never rewritten. A settings file or .gitignore that is a
 symlink, or that sits in a symlinked `.claude` directory, is refused too: setup
-never reads or writes through a link. Existing entries it leaves alone but that
+never reads or writes through a link, with one opt-in exception: `--target user
+--follow-symlink` writes through a symlinked ~/.claude/settings.json (a dotfiles
+link) to its real file, after checking that the real file is a regular file you
+own, with one hard link, not group- or other-writable and not a secret path, in a
+folder you own that is not group- or other-writable. The link is re-checked right
+before the write, the backup goes next to the real file, and the link stays a
+link. A symlinked .claude directory is still refused. Existing entries it leaves alone but that
 may not work (a non-boolean `sandbox.enabled`, a credential entry with an
 unknown mode) are named in a warning.
 
@@ -27,10 +33,14 @@ Targets:
            `permissions.blockReadsOutsideWorkingDirectories: true`.
   managed  prints a complete managed-settings.json for an organisation and
            writes nothing; administrators deploy it (MDM, file or server-managed).
+           `--block-outside-reads` adds
+           `permissions.blockReadsOutsideWorkingDirectories: true` to it (not in
+           the template by default: it changes what every developer can read).
 
     setup.py [PROJECT_DIR] --target user|project|managed
              [--env-var NAME[:deny|mask[:host,host]]]... [--allow-domain D]...
-             [--block-outside-reads] [--ref SHA] [--dry-run|--apply] [--json] [--home DIR]
+             [--block-outside-reads] [--follow-symlink] [--ref SHA] [--dry-run|--apply] [--json]
+             [--home DIR]
 
 --dry-run (the default) prints a preview of every file that would change: the
 entries being added as `+` lines, and for what is already there only key
@@ -67,7 +77,15 @@ from secret_guard.merge import (  # noqa: E402
     render_gitignore_preview,
     render_settings_preview,
 )
-from secret_guard.safefs import UnsafePath, WriteFailed, check_writable_path, link_problem, read_text, write_atomic  # noqa: E402
+from secret_guard.safefs import (  # noqa: E402
+    UnsafePath,
+    WriteFailed,
+    check_follow_target,
+    check_writable_path,
+    link_problem,
+    read_text,
+    write_atomic,
+)
 from secret_guard.settings_io import (  # noqa: E402
     SettingsError,
     config_dir_from_env,
@@ -115,6 +133,7 @@ class Plan:
         self._preview = preview
         self.verify = verify
         self.backup = ""
+        self.follow = None  # a safefs.FollowTarget when the file is written through a symlink
 
     @property
     def changed(self) -> bool:
@@ -124,7 +143,7 @@ class Plan:
         return self._preview if self.changed else ""
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "path": str(self.path),
             "exists": self.exists,
             "changed": self.changed,
@@ -133,6 +152,9 @@ class Plan:
             "preview": self.preview(),
             "backup": self.backup,
         }
+        if self.follow is not None:
+            out["followed_symlink"] = {"link": str(self.follow.link), "target": str(self.follow.real)}
+        return out
 
 
 def _refuse_links(path: Path, write_root: Path) -> None:
@@ -183,8 +205,29 @@ def plan_gitignore(project: Path) -> Plan:
     return Plan(path, project, ".gitignore", exists, new, changes, preview, lambda text: text == new)
 
 
-def managed_output(env_vars, domains, ref) -> dict:
-    data = cat.managed_settings(ref=ref or cat.REF_PLACEHOLDER, env_vars=env_vars, domains=domains)
+FOLLOW_HINT = (
+    "If it is a dotfiles link you trust, re-run with --follow-symlink to write through it to its real file "
+    "(user settings only; the real file must be yours, not shared and not writable by others)."
+)
+
+
+def plan_user_settings(path: Path, label: str, additions: dict, write_root: Path, follow: bool) -> Plan:
+    """The user settings plan; with `follow`, a symlinked settings file is written through to its checked target."""
+    if not (follow and path.is_symlink()):
+        return plan_settings(path, label, additions, write_root)
+    problem = link_problem(path.parent, write_root)
+    if problem:
+        raise UnsafePath(path.parent, problem + " (--follow-symlink covers only the settings file itself)")
+    target = check_follow_target(path)
+    plan = plan_settings(target.real, label, additions, target.real.parent)
+    plan.follow = target
+    return plan
+
+
+def managed_output(env_vars, domains, ref, block_outside_reads=False) -> dict:
+    data = cat.managed_settings(
+        ref=ref or cat.REF_PLACEHOLDER, env_vars=env_vars, domains=domains, block_outside_reads=block_outside_reads
+    )
     notes = [
         "Print-only: deploy this as managed-settings.json (macOS: /Library/Application Support/ClaudeCode/, "
         "Linux/WSL: /etc/claude-code/, Windows: C:\\Program Files\\ClaudeCode\\), through MDM, or paste it into "
@@ -211,13 +254,15 @@ def managed_output(env_vars, domains, ref) -> dict:
         "Deploy this file as printed. pluginConfigs for cc-plugin-sec-default@builtin sets allowManagedModsOnly, "
         "which stops user-installed mods from overriding the hooks' denials (docs: plugins/mods/admin)."
     )
+    if block_outside_reads:
+        notes.append(
+            "permissions.blockReadsOutsideWorkingDirectories makes Claude's file tools refuse reads outside the "
+            "working directories for everyone (Claude Code v2.1.257+); developers add a folder with /add-dir."
+        )
     notes.append(
-        "permissions.blockReadsOutsideWorkingDirectories makes Claude's file tools refuse reads outside the "
-        "working directories for everyone (Claude Code v2.1.257+); remove it before deploying if your "
-        "developers rely on reading such files without /add-dir."
-    )
-    notes.append(
-        "Optional and not included: allowManagedHooksOnly switches off every user, project and other plugin "
+        "Optional and not included: permissions.blockReadsOutsideWorkingDirectories (--block-outside-reads adds "
+        "it) makes Claude's file tools refuse reads outside the working directories for everyone; "
+        "allowManagedHooksOnly switches off every user, project and other plugin "
         "hook (secret-guard keeps running because it is force-enabled here); "
         "permissions.disableBypassPermissionsMode removes bypass mode for everyone; strictKnownMarketplaces or "
         "blockedMarketplaces, disableSideloadFlags and strictPluginOnlyCustomization limit where plugins, "
@@ -239,6 +284,8 @@ def rerun_command(args, project: Path) -> str:
         argv += ["--home", str(Path(args.home).expanduser().resolve())]
     if args.block_outside_reads:
         argv.append("--block-outside-reads")
+    if getattr(args, "follow_symlink", False):
+        argv.append("--follow-symlink")
     argv.append("--apply")
     return " ".join(shlex.quote(a) for a in argv)
 
@@ -264,8 +311,14 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--block-outside-reads",
         action="store_true",
-        help="user target: also set permissions.blockReadsOutsideWorkingDirectories (Claude's file tools then "
-        "refuse reads outside the working directories; add one with /add-dir)",
+        help="user and managed targets: also set permissions.blockReadsOutsideWorkingDirectories (Claude's file "
+        "tools then refuse reads outside the working directories; add one with /add-dir)",
+    )
+    parser.add_argument(
+        "--follow-symlink",
+        action="store_true",
+        help="user target: when ~/.claude/settings.json is a symlink (for example into a dotfiles repository), "
+        "write through it to the real file after checking its owner, hard links and permissions",
     )
     parser.add_argument("--ref", help="managed target: the 40-character commit SHA to pin the marketplace to")
     mode = parser.add_mutually_exclusive_group()
@@ -297,14 +350,18 @@ def main(argv=None) -> int:
     if args.ref and args.target != "managed":
         sys.stderr.write("error: --ref applies to --target managed only\n")
         return EXIT_USAGE
-    if args.block_outside_reads and args.target != "user":
+    if args.block_outside_reads and args.target == "project":
         sys.stderr.write(
-            "error: --block-outside-reads applies to --target user only (the managed template already sets it)\n"
+            "error: --block-outside-reads applies to --target user or managed only (a repository can turn it on "
+            "for itself by committing the key, but setup does not do that for you)\n"
         )
+        return EXIT_USAGE
+    if args.follow_symlink and args.target != "user":
+        sys.stderr.write("error: --follow-symlink applies to --target user only\n")
         return EXIT_USAGE
 
     if args.target == "managed":
-        out = managed_output(env_vars, domains, args.ref)
+        out = managed_output(env_vars, domains, args.ref, block_outside_reads=args.block_outside_reads)
         if args.json:
             payload = {
                 "target": "managed",
@@ -350,7 +407,7 @@ def main(argv=None) -> int:
                 path = Path(os.path.realpath(str(path.parent))) / path.name
             write_root = home if not config_dir else path.parent.parent
             additions = cat.user_additions(env_vars, domains, block_outside_reads=args.block_outside_reads)
-            plans = [plan_settings(path, _tilde(path, home), additions, write_root)]
+            plans = [plan_user_settings(path, _tilde(path, home), additions, write_root, args.follow_symlink)]
             if args.block_outside_reads:
                 notes.append(
                     "blockReadsOutsideWorkingDirectories: Claude's file tools refuse reads outside the working "
@@ -372,7 +429,16 @@ def main(argv=None) -> int:
                 "~/.docker/config.json...): log in through a mask entry or run that tool outside Claude."
             )
     except UnsafePath as exc:
-        sys.stderr.write(f"error: {exc.path}: {exc.reason}.\nNothing was read from it and nothing was written.\n")
+        hint = ""
+        if (
+            args.target == "user"
+            and not args.follow_symlink
+            and not exc.secret
+            and exc.reason.startswith(f"{exc.path} is a symlink")
+            and exc.path.endswith("settings.json")
+        ):
+            hint = FOLLOW_HINT + "\n"
+        sys.stderr.write(f"error: {exc.path}: {exc.reason}.\nNothing was read from it and nothing was written.\n{hint}")
         return EXIT_USAGE
     except (SettingsError, MergeRefused) as exc:
         sys.stderr.write(f"error: {exc}\nNothing was written.\n")
@@ -390,7 +456,13 @@ def main(argv=None) -> int:
             if problems:
                 raise WriteFailed("; ".join(problems))
             for plan in changed:
-                plan.backup = write_atomic(plan.path, plan.new, plan.root, verify=plan.verify)
+                plan.backup = write_atomic(
+                    plan.path,
+                    plan.new,
+                    plan.root,
+                    verify=plan.verify,
+                    before_replace=plan.follow.recheck if plan.follow is not None else None,
+                )
                 written.append(plan)
         except (WriteFailed, UnsafePath) as exc:
             done = (
@@ -422,6 +494,9 @@ def main(argv=None) -> int:
 
     changed = [p for p in plans if p.changed]
     for plan in plans:
+        if plan.follow is not None:
+            print(f"following symlink {plan.follow.link} -> {plan.follow.real}")
+    for plan in plans:
         if plan.changed:
             sys.stdout.write(plan.preview())
     for plan in plans:
@@ -435,7 +510,10 @@ def main(argv=None) -> int:
         )
     elif applied:
         for plan in changed:
-            print("wrote {}{}".format(plan.path, f" (backup: {plan.backup})" if plan.backup else " (new file)"))
+            through = f" through the symlink {plan.follow.link}" if plan.follow is not None else ""
+            print(
+                "wrote {}{}{}".format(plan.path, through, f" (backup: {plan.backup})" if plan.backup else " (new file)")
+            )
     else:
         print(
             "Dry run: nothing written. Lines starting with + are what --apply would add; existing values are "

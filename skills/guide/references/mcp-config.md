@@ -60,7 +60,21 @@ apply to them; they apply to Bash commands.
 - Asking Claude to "check the token works" by printing the expanded config; `claude mcp list` already shows whether
   each server connected.
 
+## Sending files to a connector
+
+Claude Code 2.1.333 and later can send files from your computer to an MCP connector (a beta feature). You are asked
+before the first transfer to each connector, except Google Drive, Gmail and Microsoft 365, which never ask; after
+that first approval, further files can go to the same connector without a prompt, also in later sessions on the
+same computer. The documentation does not say whether `Read` deny rules or secret-guard's hooks see these
+transfers, and this has not been tested. So:
+
+- Do not send files to a connector from a project that holds `.env` files, keys or a `secrets/` folder, and do not
+  approve a transfer you did not expect.
+- Never ask Claude to upload a configuration or credentials file to a connector "to check it".
+- If a secret file was sent, treat it as leaked: rotate the value (`incident-response.md`).
+
 Sources: https://code.claude.com/docs/en/mcp (sections "Environment variable expansion in .mcp.json" and "Credential
-variables that read as empty", fetched 2026-11-30); https://code.claude.com/docs/en/sandboxing (what runs outside the
-sandbox); https://code.claude.com/docs/en/settings-reference (`enableAllProjectMcpServers`);
-skills/audit/references/checks.md (SG401 to SG404) in this plugin.
+variables that read as empty", fetched 2026-11-30; "Send files to a connector", read 2026-12-06);
+https://code.claude.com/docs/en/sandboxing (what runs outside the sandbox);
+https://code.claude.com/docs/en/settings-reference (`enableAllProjectMcpServers`); skills/audit/references/checks.md
+(SG401 to SG404) in this plugin.

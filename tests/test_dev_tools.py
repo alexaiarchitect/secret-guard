@@ -158,6 +158,8 @@ def test_metrics_baseline_is_well_formed():
     assert metrics["must_pass"]["count"] > 0 and 0 <= metrics["must_pass"]["false_positive_rate"] <= 1
     assert metrics["known_gaps"]["count"] >= 0
     assert metrics["latency_ms"]["p95"] > 0
+    assert set(metrics["latency_cases"]) == {"bash_project", "grep_sweep", "post_bash"}
+    assert all(case["p95"] > 0 for case in metrics["latency_cases"].values())
     for key in ("parser", "bash", "date", "platform"):
         assert metrics[key]
 
@@ -188,6 +190,12 @@ def test_measure_flags_regressions():
     assert len(tool.regressions(base, worse, 2.0)) == 3
     assert tool.notices(base, same) == []
     assert len(tool.notices(base, worse)) == 1  # more known gaps is a notice, not a failure
+    # realistic cases: compared when the baseline has them
+    base["latency_cases"] = {"grep_sweep": {"p95": 30.0}}
+    slow = json.loads(json.dumps(base))
+    slow["latency_cases"]["grep_sweep"]["p95"] = 61.0
+    assert len(tool.regressions(base, slow, 2.0)) == 1
+    assert tool.regressions(base, json.loads(json.dumps(base)), 2.0) == []
 
 
 # -- gen_limits ----------------------------------------------------------------------------------

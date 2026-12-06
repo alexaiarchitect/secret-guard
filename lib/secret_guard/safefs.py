@@ -24,6 +24,16 @@ written through), the new content goes to an `O_EXCL` temporary file, and
 `verify` callback re-reads the written file; if it disagrees, the original is
 restored and the backup removed. Any failure removes the temporary file, the
 backup and any directory this call created, then raises `WriteFailed`.
+
+Following a link (`check_follow_target`, opt-in through setup's `--follow-symlink`
+for the user settings file only): the link is resolved once and the real file
+must be a regular file owned by the current user with one hard link, not group-
+or other-writable and not a secret path, in a directory owned by the user that
+is not group- or other-writable. The file is then read and written by its real
+path (backup and temporary file next to it), and `write_atomic`'s
+`before_replace` callback re-resolves the link and re-checks the file's device
+and inode right before `os.replace`, so a link or file swapped in between is
+refused, not written. The link itself is left in place.
 """
 
 from __future__ import annotations
@@ -215,6 +225,66 @@ def check_writable_path(path, root) -> str:
     return ""
 
 
+_GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
+
+
+class FollowTarget:
+    """A checked symlink and the real file it points to (`real`, with its device and inode)."""
+
+    def __init__(self, link: Path, real: Path, ident: tuple):
+        self.link = link
+        self.real = real
+        self.ident = ident
+
+    def recheck(self) -> None:
+        """Raise `UnsafePath` if the link now resolves elsewhere or the file was replaced."""
+        if os.path.realpath(str(self.link)) != str(self.real):
+            raise UnsafePath(self.link, "now points somewhere else than when it was checked; not written")
+        try:
+            st = os.lstat(str(self.real))
+        except OSError:
+            raise UnsafePath(self.link, f"its target {self.real} disappeared; not written") from None
+        if (st.st_dev, st.st_ino) != self.ident or not stat.S_ISREG(st.st_mode):
+            raise UnsafePath(self.link, f"its target {self.real} was replaced; not written")
+
+
+def check_follow_target(link) -> FollowTarget:
+    """Check that the symlink `link` may be written through; raise `UnsafePath` otherwise.
+
+    The real file must be a regular file owned by this user, with one hard link, not writable by group or
+    others and not a secret path; its directory must be owned by this user and not writable by group or others.
+    """
+    link = Path(link)
+    if not link.is_symlink():
+        raise UnsafePath(link, "is not a symlink")
+    real = Path(os.path.realpath(str(link)))
+    uid = os.getuid()
+    if is_secret_path(real) or is_secret_path(link):
+        raise UnsafePath(link, f"is a symlink to {real}, a secret file; not followed", secret=True)
+    try:
+        st = os.lstat(str(real))
+    except OSError:
+        raise UnsafePath(link, f"is a symlink to {real}, which does not exist; not followed") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise UnsafePath(link, f"is a symlink to {real}, which is not a regular file; not followed")
+    if st.st_uid != uid:
+        raise UnsafePath(link, f"is a symlink to {real}, which another user owns; not followed")
+    if st.st_nlink != 1:
+        raise UnsafePath(link, f"is a symlink to {real}, which has more than one hard link; not followed")
+    if st.st_mode & _GROUP_OTHER_WRITE:
+        raise UnsafePath(link, f"is a symlink to {real}, which group or others can write; not followed")
+    parent = real.parent
+    try:
+        pst = os.stat(str(parent))
+    except OSError:
+        raise UnsafePath(link, f"the folder of its target {parent} cannot be checked; not followed") from None
+    if pst.st_uid != uid:
+        raise UnsafePath(link, f"the folder of its target, {parent}, is owned by another user; not followed")
+    if pst.st_mode & _GROUP_OTHER_WRITE:
+        raise UnsafePath(link, f"the folder of its target, {parent}, is writable by group or others; not followed")
+    return FollowTarget(link, real, (st.st_dev, st.st_ino))
+
+
 def backup_path(path: Path, stamp=None) -> Path:
     stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
     candidate = path.with_name(f"{path.name}.bak-{stamp}")
@@ -235,11 +305,13 @@ def _create_exclusive(path: Path, data: bytes, mode: int) -> None:
         os.close(fd)
 
 
-def write_atomic(path, text: str, root, verify=None) -> str:
+def write_atomic(path, text: str, root, verify=None, before_replace=None) -> str:
     """Write `text` to `path` (under `root`) atomically, after an exclusive backup.
 
     Returns the backup path ("" for a new file). Raises `UnsafePath` for a link
     and `WriteFailed` for any other failure, leaving no partial file behind.
+    `before_replace`, when given, is called right before each `os.replace` and
+    may raise `UnsafePath` to stop the write (see `FollowTarget.recheck`).
     """
     target = Path(path)
     problem = check_writable_path(target, root)
@@ -266,6 +338,8 @@ def write_atomic(path, text: str, root, verify=None) -> str:
             os.close(fd)
         if target.is_symlink():
             raise UnsafePath(target, "became a symlink during the write; not written")
+        if before_replace is not None:
+            before_replace()
         os.replace(tmp, str(target))
         tmp = ""
 

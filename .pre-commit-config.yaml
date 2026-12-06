@@ -1,5 +1,5 @@
 # pre-commit config for a Claude Code plugin repo, stamped from
-# alexaiarchitect/plugin-ci templates/pre-commit-config.yaml (v0.2.0).
+# alexaiarchitect/plugin-ci templates/pre-commit-config.yaml (v0.3.0).
 # pre-commit has no remote config include, so this file is copied; Dependabot
 # (package-ecosystem: pre-commit) keeps the revs current.
 #
@@ -30,7 +30,7 @@ repos:
       - id: shellcheck
 
   - repo: https://github.com/scop/pre-commit-shfmt
-    rev: v3.14.1-1
+    rev: v3.15.0-1
     hooks:
       - id: shfmt
         args: ["-w", "-i", "2"]
@@ -60,9 +60,9 @@ repos:
     hooks:
       - id: gitleaks
 
-  # Cisco skill-scanner 2.3.2. Installed from its PyPI wheel through a local
+  # Cisco skill-scanner 2.3.3. Installed from its PyPI wheel through a local
   # hook: the git-repo form (repo: https://github.com/cisco-ai-defense/skill-scanner,
-  # rev: 2.3.2, id: skill-scanner) builds from source and fails without
+  # rev: 2.3.3, id: skill-scanner) builds from source and fails without
   # Go 1.27.1+ ("Go 1.27.1+ is required to build the CEL helper"). Wheels
   # exist for Python 3.11-3.14 on macOS, Linux and Windows. Offline
   # analyzers only. To use the policy file and the behavioral analyzer here
@@ -71,20 +71,20 @@ repos:
   - repo: local
     hooks:
       - id: skill-scanner
-        name: Scan Agent Skills (cisco-ai-skill-scanner 2.3.2)
+        name: Scan Agent Skills (cisco-ai-skill-scanner 2.3.3)
         entry: skill-scanner-pre-commit
         language: python
         # The scanner supports Python 3.11-3.14 only; pin one so a newer default
         # python3 on the machine does not break the install.
         language_version: python3.13
-        additional_dependencies: ["cisco-ai-skill-scanner==2.3.2"]
+        additional_dependencies: ["cisco-ai-skill-scanner==2.3.3"]
         args: ["--skills-path", "skills", "--scan-all", "--severity", "high", "--lenient"]
         pass_filenames: false
         require_serial: true
         always_run: true
 
   - repo: https://github.com/alexaiarchitect/plugin-ci
-    rev: 62683bacbbe281c36635983bb10d11e2f35cae6c # frozen: v0.2.0
+    rev: f5457db0976dae96eeb9ea82fd5c28a865e996aa # frozen: v0.3.0
     hooks:
       - id: plugin-validate
       - id: plugin-pytest

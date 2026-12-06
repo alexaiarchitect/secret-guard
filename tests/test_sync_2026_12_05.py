@@ -59,10 +59,16 @@ def test_audit_carries_the_new_checks():
 def test_templates_carry_the_proc_rule_and_the_managed_read_block():
     managed = json.loads(read("templates/managed-settings.json"))
     assert "Read(//proc/**/environ)" in managed["permissions"]["deny"]
-    assert managed["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+    # 0.3.0: the key left the managed template; it is an optional lock documented in templates/README.md
+    assert "blockReadsOutsideWorkingDirectories" not in managed["permissions"]
     assert "Read(//proc/**/environ)" in json.loads(read("templates/project-settings.json"))["permissions"]["deny"]
     readme = read("templates/README.md")
-    for key in ("strictKnownMarketplaces", "disableSideloadFlags", "strictPluginOnlyCustomization"):
+    for key in (
+        "strictKnownMarketplaces",
+        "disableSideloadFlags",
+        "strictPluginOnlyCustomization",
+        "blockReadsOutsideWorkingDirectories",
+    ):
         assert key in readme and key not in read("templates/managed-settings.json"), key
 
 

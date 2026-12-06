@@ -19,6 +19,12 @@ documentation's table for those two cases:
 | servers in `.mcp.json` | you are asked first; the repository's own approvals do not count | connected without asking, approved or not |
 | a `headersHelper` on a `.mcp.json` server | not run until you accept the dialog | not run |
 
+Claude Code 2.1.341 added `customHeadersHelper`, a command that adds HTTP headers to model requests for a gateway
+that needs a short-lived token. The settings index lists it for user or managed settings only, so a repository's copy
+should be ignored; the audit still reports one in a repository's settings (SG409), because it is a command chosen by
+whoever wrote the file, and an older or newer Claude Code may treat it differently.
+
+
 So a cloned repository's hook, `env` entry or credential helper runs with your full access in a `claude -p` run, and
 hooks, MCP servers and helpers all run outside the sandbox. Known abuses, all fixed in Claude Code itself: a
 repository's hooks ran before the trust prompt, and a repository's `ANTHROPIC_BASE_URL` sent the user's API key to

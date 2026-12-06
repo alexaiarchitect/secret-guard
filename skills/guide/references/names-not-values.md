@@ -44,19 +44,20 @@ The PreToolUse hook denies these calls and tells Claude why. The quoted text is 
 | `python3 -c` / `node -e` code that reads `os.environ` or `process.env` | "inline python3 code reads environment variables, and any interpreter one-liner that does so is blocked. Use these shell forms instead" | the shell presence check or `echo ${#NAME}` |
 | a secret file name piped or fed to `xargs`: `echo .env \| xargs cat`, `ls -a \| xargs cat` | "a secret file name (.env) reaches xargs on stdin, so "xargs cat" would read it" | name the non-secret files you need |
 | a recursive `grep` or `rg`, or `find ... -exec`, over a folder holding `.env` | "\"grep -r\" would also search .env. Run instead: `grep --exclude=.env -r KEY .`" (a sweep gets a ready-to-run command with the needed exclusions) | run the suggested command, or search `src/`, or `git grep NAME` |
-| any command that names a secret file as data and also runs a reader, interpreter, shell or `xargs`, such as `grep -q '^NAME=' .env` | "a secret file name (.env) appears in a command that also reads files or runs a command taken from a variable" | `test -f .env` to check the file exists; `test -n "${NAME:+x}"` to check a variable |
+| any command that names a secret file as data and also runs a reader, interpreter, shell or `xargs`, such as `grep -q NAME .env` | "a secret file name (.env) appears in a command that also reads files or runs a command taken from a variable" | `test -f .env` to check the file exists; `grep -q '^NAME=' .env` (one anchored name followed by `=`, one file) to check the file defines a name; `test -n "${NAME:+x}"` to check a variable |
 | edits to `.claude/settings*.json` or managed settings | asks for approval instead of denying | approve only if no deny rule, sandbox entry or hook is removed |
 
 The Grep tool is not denied but rewritten: the hook adds an exclusion `glob` for secret files and tells Claude so,
 and after the search the PostToolUse hook withholds any result line from a secret file. A Grep call with a `type`
-filter is not rewritten (withholding still applies). Certificate and public-key names (`*.pub`, `ca.crt`,
-`fullchain.pem`, `public.key` and the other names in `hooks/patterns/paths.txt`, unless under `private/`) are not
-treated as secrets, and neither are certificate-inspecting `openssl` subcommands such as `openssl x509`; key
-generation without `-out` or `-keyout` is denied. A private key saved under a public-looking name is not protected by
-the hook. The PostToolUse hook also checks what was written: a file write that leaves a
+filter is rewritten the same way when a secret file of that type is in reach. Certificate and public-key names
+(`*.pub`, `ca.crt`, `fullchain.pem`, `public.key` and the other names in `hooks/patterns/paths.txt`, unless under
+`private/`) are not treated as secrets, and neither are certificate-inspecting `openssl` subcommands such as `openssl
+x509`; key generation without `-out` or `-keyout` is denied. A private key saved under a public-looking name is not
+protected by the hook. The PostToolUse hook also checks what was written: a file write that leaves a
 credential-shaped value in a file is reported back to Claude with the line number and pattern name, and
-credential-shaped text in Bash output is replaced by `[REDACTED:<pattern>:<N> chars]` before Claude sees it. The UserPromptSubmit hook stops a prompt that contains a
-recognisable token (by default; the `prompt_check` option can set it to warn or off).
+credential-shaped text in Bash output is replaced by `[REDACTED:<pattern>:<N> chars]` before Claude sees it. The
+UserPromptSubmit hook stops a prompt that contains a recognisable token (by default; the `prompt_check` option can
+set it to warn or off).
 
 ## Things that are allowed but still leak
 
@@ -66,11 +67,12 @@ them in a session that holds real credentials:
 - a launcher the hook does not know, or your own wrapper script, followed by a dump (`with-gh-token printenv`): the
   hook looks through `op run`, `doppler run`, `aws-vault exec`, `dotenv run`, `direnv exec` and the others listed in
   `hooks/patterns/env-dump.txt`, not through scripts;
-- a secret-manager CLI that is not on the printer list, or a printed secret written to an ordinarily named file and
-  read back;
-- `git log -p` or `git show` on a commit that added a secret, and `git config --list` when a remote URL holds a
-  token;
-- `set -x` before a command that uses a token (xtrace prints the expanded value);
+- a secret-manager CLI that is not on the printer list, or a printed secret written to an ordinarily named file in
+  one call and read back in a later one (within a single command the hook follows it);
+- `git log -p` or `git show` on a commit that added a secret, and a token in a remote URL that is not in the
+  `user:password@host` form the output redaction recognises;
+- `set -x` before a command that uses a token whose variable name does not look secret (xtrace prints the expanded
+  value; the hook denies `set -x`, `bash -x` and `sh -x` only next to a secret-looking variable name);
 - a script or `make` target that prints the environment.
 
 The sandbox with `credentials.envVars` deny or mask entries, set up by `/secret-guard:setup --target user`, is what

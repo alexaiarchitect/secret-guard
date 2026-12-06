@@ -9,6 +9,8 @@
 #   - removes quotes and joins adjacent quoted parts (cat .e""nv -> cat .env); decodes $'\x2e' escapes
 #   - expands $NAME and ${NAME} when NAME was assigned a literal earlier in the same command (f=.e; cat ${f}nv)
 #   - marks redirection targets, here-strings and words with unquoted glob characters
+#   - performs brace expansion on words with an unquoted { (cp -R {secrets,s2}, secrets{,2}, f{1..3}): each result is
+#     a word of its own, as bash makes it (at most 64 per word)
 #   - collects heredoc bodies and reports which commands were on the heredoc's line
 #
 # Output: one line per segment, fields separated by \037 (unit separator); newlines inside words become \036:
@@ -64,6 +66,7 @@ function reset(lvl) {
   SEP[lvl] = "N"
   RP[lvl] = 0
   GLOB[lvl] = 0
+  BRACE[lvl] = 0
   ASSIGN[lvl] = 1
   PAREN[lvl] = 0
   DECL[lvl] = 0
@@ -103,8 +106,89 @@ function brace_expand(inner,   name, op, def, m) {
   return "${" inner "}"
 }
 
-function endword(   w, eq, nm) {
+# Brace expansion of word w, as bash does it before any other expansion: the first {...} holding a comma at its own
+# level, or a sequence {a..b} / {a..b..step} (numbers or single letters), is replaced by each of its items, and the
+# results are expanded again. A { after $ is a parameter expansion, not a brace list. Results go to BX[1..BXN]
+# (at most 64; more marks the command as too complex).
+function bexpand(w,   q, qn, item, i, n, c, lvl, st, inner, k, comma, parts, np, a, b, step, x, LET, RNG, seq, found, guard) {
+  qn = 1; q[1] = w; BXN = 0; guard = 0
+  while (qn > 0) {
+    if (++guard > 512) { OVER = 1; break }
+    item = q[qn]; qn--
+    n = length(item); found = 0
+    for (i = 1; i <= n && !found; i++) {
+      if (substr(item, i, 1) != "{" || (i > 1 && substr(item, i - 1, 1) == "$")) continue
+      lvl = 0; comma = 0
+      for (k = i; k <= n; k++) {
+        c = substr(item, k, 1)
+        if (c == "{") lvl++
+        else if (c == "}") { lvl--; if (lvl == 0) break }
+        else if (c == "," && lvl == 1) comma = 1
+      }
+      if (k > n) continue
+      inner = substr(item, i + 1, k - i - 1)
+      seq = (inner ~ /^-?[0-9]+\.\.-?[0-9]+(\.\.-?[0-9]+)?$/ || inner ~ /^[A-Za-z]\.\.[A-Za-z]$/)
+      if (!comma && !seq) continue
+      found = 1
+      np = 0
+      if (comma) {
+        lvl = 0; st = 1
+        for (x = 1; x <= length(inner); x++) {
+          c = substr(inner, x, 1)
+          if (c == "{") lvl++
+          else if (c == "}") lvl--
+          else if (c == "," && lvl == 0) { parts[++np] = substr(inner, st, x - st); st = x + 1 }
+        }
+        parts[++np] = substr(inner, st)
+      } else if (inner ~ /^[A-Za-z]/) {
+        LET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz"
+        a = index(LET, substr(inner, 1, 1)); b = index(LET, substr(inner, 4, 1))
+        step = (a <= b) ? 1 : -1
+        for (x = a; np < 65; x += step) { parts[++np] = substr(LET, x, 1); if (x == b) break }
+      } else {
+        split(inner, RNG, /\.\./)
+        a = RNG[1] + 0; b = RNG[2] + 0; step = (3 in RNG) ? RNG[3] + 0 : 1
+        if (step < 0) step = -step
+        if (step == 0) step = 1
+        if (a > b) step = -step
+        for (x = a; np < 65; x += step) { parts[++np] = x ""; if ((step > 0 && x + step > b) || (step < 0 && x + step < b)) break }
+      }
+      for (x = np; x >= 1; x--) {
+        if (qn + BXN >= 64) { OVER = 1; break }
+        q[++qn] = substr(item, 1, i - 1) parts[x] substr(item, k + 1)
+      }
+    }
+    if (!found) {
+      if (BXN >= 64) { OVER = 1; break }
+      BX[++BXN] = item
+    }
+  }
+}
+
+function endword(   w, eq, nm, k, words, nwords) {
   if (!HAVE[d] && CUR[d] == "") return
+  # brace expansion (not in assignments, redirections or a lone {): every result becomes a word
+  nwords = 1
+  words[1] = CUR[d]
+  if (BRACE[d] && RP[d] == 0 && CUR[d] != "{" && !((ASSIGN[d] || DECL[d]) && CUR[d] ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]=]*\])?\+?=/)) {
+    bexpand(CUR[d])
+    if (BXN > 1) {
+      nwords = BXN
+      for (k = 1; k <= BXN; k++) words[k] = BX[k]
+    }
+  }
+  if (nwords > 1) {
+    for (k = 1; k < nwords; k++) {
+      w = words[k]
+      if (GLOB[d]) w = "\005" w
+      NWORDS++
+      if (NWORDS > MAXWORDS) OVER = 1
+      NW[d]++
+      W[d, NW[d]] = w
+    }
+    CUR[d] = words[nwords]
+  }
+  BRACE[d] = 0
   w = CUR[d]
   if (GLOB[d]) w = "\005" w
   if (RP[d] == 2) w = "\002" w
@@ -431,6 +515,7 @@ function tokenize(s, startdq,   i, n, c, c2, j, name, inner, rest, h, pos, line,
     if (c == "*" || c == "?" || c == "[") GLOB[d] = 1
     j = i + 1
     while (j <= n && index(" \t\n;&|<>()$`'\"\\#*?[", substr(s, j, 1)) == 0) j++
+    if (index(substr(s, i, j - i), "{")) BRACE[d] = 1
     CUR[d] = CUR[d] substr(s, i, j - i); i = j
   }
   while (d > 0) pop()

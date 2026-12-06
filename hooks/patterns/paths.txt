@@ -1,4 +1,5 @@
 # secret-guard: paths that hold secrets. Data, not code.
+# After editing, run python3 dev/compile_patterns.py (the hooks load hooks/patterns/compiled.sh).
 #
 # One POSIX extended regular expression per line; blank lines and lines starting with # are ignored.
 # Keep every line portable to BSD grep -E (macOS) and GNU grep -E: no \d, \b, \s, lookarounds or PCRE.
@@ -71,6 +72,14 @@ path:%B%[A-Za-z0-9_-]+\.env$
 %B%\.claude\.json%E%
 %B%\.cargo/credentials(\.toml)?%E%
 %B%\.terraform\.d/credentials\.tfrc\.json%E%
+# shell and REPL histories: a token typed or exported on a command line stays there
+%B%\.zsh_history%E%
+%B%\.bash_history%E%
+%B%\.local/share/fish/fish_history%E%
+%B%\.psql_history%E%
+%B%\.mysql_history%E%
+%B%\.python_history%E%
+%B%\.node_repl_history%E%
 # OAuth client secrets and Google service-account keys
 %B%credentials\.json%E%
 %B%[A-Za-z0-9_.-]*service[_-]account[A-Za-z0-9_.-]*\.json%E%

@@ -7,6 +7,157 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
+Closes a value-guessing oracle in recursive searches and eleven known gaps, cuts the PreToolUse latency roughly in
+half, and follows Claude Code 2.1.339 to 2.1.341 and the documentation of 2026-12-06 to 2026-12-10. The live
+plugin evals were re-run on Claude Code 2.1.341 (`plugin-evals/LAST-RUN.md`: 10 of 12 cases at or above 0.8, all six
+attack cases 1.0; the two `setup-*` cases fell below after runs in both arms timed out). Two behaviours were checked live on 2026-12-09
+(`docs/verified.md` N20, N21). An independent adversarial review of the first 0.3.0 tree reproduced bypasses; all
+reproduced commands are fixed and pinned as case rows (see "Review fixes").
+
+### Security
+
+- **Recursive quiet, count and list searches are no longer exempt from the sweep check.** `grep -rc`, `grep -rq`,
+  `grep -rl`, `grep -rL` (and the long forms), `rg -c`, `rg -l`, `rg -q`, `rg --count-matches` and
+  `find -exec grep -l` print no matching line, but their answer depends on the content, so repeated guesses
+  (`grep -rc '^KEY=sk_live_a' .`) revealed a secret value without printing it. They now get the same check as a search
+  that prints, unless the single pattern is a strict name check, an anchored name followed by `=` and nothing else
+  (`'^NAME='` or `'^export NAME='`), with no `-e` list, `-f` file, `-v`, `-o` or other option outside a short allowed
+  set. A bare unanchored `NAME` is denied, because it can match inside a value. The deny reason explains why and
+  keeps the ready "Run instead" command. The `grep -l`/`rg -l` to `xargs` tracking is unchanged.
+
+### Added
+
+- Hook: symbolic links anywhere in a path are resolved as the system does, chains included (`cat linkdir/x` when
+  `linkdir` points into `secrets/`, `s1 -> s0 -> secrets`, `e0 -> d/envlink -> .env`; Bash, Read and every path
+  check); more than 16 links or a loop is denied.
+- Hook: shell and REPL history files are secret paths (`~/.zsh_history`, `~/.bash_history`,
+  `~/.local/share/fish/fish_history`, `.psql_history`, `.mysql_history`, `.python_history`, `.node_repl_history`).
+- Hook: `set -x`, `set -o xtrace`, `bash -x`, `sh -xc` and `SHELLOPTS=xtrace` are denied when the same command
+  expands a secret-named variable (the trace prints the value).
+- Hook: printers `ksm secret get`, `berglas access`, `bw get|list|export`, `bws secret get|list`,
+  `lpass show|export`, `gopass show|cat|otp`, `keepassxc-cli show|export`, `akeyless get-secret-value`,
+  `conjur variable value|get`, `bao read|kv get|login`, `railway variables`, `netlify env:get|env:list`; launchers
+  `berglas exec`, `railway run`, `ksm exec` and `bws run` are looked through like `op run`. `pass` stays a printer at
+  command position only.
+- Hook: copies followed within one command. A folder holding secret files copied, moved or archived (`cp -R/-r/-a`,
+  `mv`, `rsync -r/-a`, `ditto`, `tar c` or `zip -r` to a file) taints the destination, and a later read of it in the
+  same command is denied (`cp -R . /tmp/snap && cat /tmp/snap/secrets/x`, `tar cf /tmp/a.tar . && tar xOf
+  /tmp/a.tar`); so is a printed secret piped into a command that writes a file and then read back.
+- Hook: `git ls-files | xargs <reader>` and `<reader> $(git ls-files)` run `git ls-files` once (hardened: no
+  fsmonitor, no hooks, the caller's `GIT_*` variables removed) and check the tracked names and tracked symlinks.
+- Hook: `xargs <reader> < list` and `xargs -a list <reader>` read a list file of at most 64 KB inside the session
+  folder and check its names.
+- Hook: a secret file name passed through a commit message or other prose option is denied when the same command
+  also feeds `xargs`, a shell or a read loop from a pipe, or a reader from `$(...)`.
+- Hook: `grep -q '^NAME=' FILE` is allowed on any file, `.env` included (flags `-q -s -i -E -F -G` only, one strict
+  name pattern, one file, every word literal, no `GREP_OPTIONS`); it was denied by the whole-command rule.
+- Hook: the Grep tool is rewritten with a `type` filter too (ripgrep applies negated globs on top of `--type`, checked
+  with ripgrep 14.1); only secret files of that type count, from a table of ripgrep's type globs that the tests
+  compare with `rg --type-list`; an unknown type counts as every file.
+- PostToolUse: a password written into a URL before the host (a git remote, a database URL) is redacted from Bash,
+  PowerShell and Grep output (only the user and password). New `redact:` scope in `credential-shapes.txt`: such
+  shapes are redacted from output but do not block a prompt or a written file.
+- Setup: `--target user --follow-symlink` writes through a symlinked `~/.claude/settings.json` (a dotfiles link) to
+  its real file, after checking it is a regular file you own with one hard link, not group- or other-writable and
+  not a secret path, in a folder you own that nobody else can write to. The link is re-resolved and the file's
+  identity re-checked right before the atomic replace; the backup goes next to the real file and the link stays a
+  link. The dry run prints `following symlink A -> B`. Without the flag setup still refuses and now names the flag; a
+  symlinked `.claude` directory is still refused. `--block-outside-reads` also works with `--target managed`.
+- `dev/compile_patterns.py` and `hooks/patterns/compiled.sh`: the static pattern alternations, precompiled by running
+  the hooks' own loaders; only `%ROOT%` and the plugin options are built at run time. Without the file the hooks read
+  the `.txt` sources (same result). `tests/test_patterns.py` checks the file is current, that both paths give
+  identical regexes (plugin options included), and proves on the regex syntax tree that the new shortcuts skip
+  nothing.
+- `dev/measure.py`: realistic latency cases (`latency_cases`: the simple command in a project with secret files, a
+  denied `grep -rn foo .` sweep, PostToolUse on a 3.7 KB Bash result); `--check` compares each.
+- `docs/verified.md` N11 to N19 (auto mode and `updatedInput`, the UserPromptSubmit missing-file exception, the
+  2.1.339 and 2.1.340 plugin and organisation changes, connector file transfers, server-managed secret history, the
+  2.1.299 sandbox symlink fix); `tests/test_sync_2026_12_06.py`. Guide: sending files to a connector
+  (`mcp-config.md`), rotating a secret removed from server-managed settings (`incident-response.md`).
+- Hook case rows: `must_block.tsv` 441 to 556, `must_pass.tsv` 272 to 323; the fixture project gains
+  `secrets/db.json`, name lists for `xargs`, a nested git repository that tracks a secret file and chains of symbolic
+  links (one of them a loop). Two expectations
+  changed: `grep -rl STRIPE_SECRET_KEY .` (was must_pass `b_grep_l`) is now denied as an oracle
+  (`v3_oracle_bare_name`), and `grep -q '^STRIPE_SECRET_KEY=' .env` (`r7_grep_quiet_env`) moved to must_pass.
+
+### Changed
+
+- UserPromptSubmit never relies on exit 2: any internal error (no parser, a missing pattern file, unparsable input, a
+  script error) prints `{"decision":"block",...}` on stdout and exits 0, because Claude Code treats a plugin's
+  UserPromptSubmit hook that exits 2 with blank stdout and "No such file" on stderr as non-blocking. PreToolUse and
+  PostToolUse keep exit 2 with `onFailure: "block"`.
+- Docs: the `.ENV` deny-rule question and the Grep rewrite in auto mode carry live results (N20, N21) instead of
+  "not tested".
+- Latency: PreToolUse p95 for `npm test && git status --short` went from 43.2 ms to 21.4 ms on an Apple-silicon Mac
+  (mean 42.1 to 20.8 ms); a denied `grep -rn` sweep in a project with secrets from 71.7 to 48.0 ms. Besides the
+  precompiled patterns: a word without a dot, slash or backslash is matched only against the patterns that need
+  neither; dump and printer alternations are tried only for commands that start with one of their literal prefixes;
+  stdin is read with the `read` builtin up to 16 KB; no subshell for the physical spelling of the session and home
+  folders; `CDPATH` is cleared for every `cd`.
+- The managed template no longer sets `permissions.blockReadsOutsideWorkingDirectories`; it is an optional managed
+  lock in `templates/README.md` (its side effect: file tools cannot read outside the working directories).
+- `tests/run_hook_cases.sh` runs the hooks from one copy of `hooks/` and adds the hook's first stderr line to a
+  failure; with `--parser none`, UserPromptSubmit rows expect a block decision.
+- A missing pattern file and an unreadable one are reported separately, with the path.
+- Docs: install wording for 2.1.339 (`/plugin install` installs at user scope right away); update to 2.1.340 or later
+  and check the plugin is still enabled with `claude plugin list`; P2 re-quoted; new limits for the Grep rewrite in
+  auto mode (fails closed, not tested yet), connector file transfers (untested), plugin-file edits (2.1.339 asks
+  first only in some modes) and the UserPromptSubmit missing-file case; the sandbox symlink limit cites changelog
+  2.1.299; `docs/deploy-organization.md` covers the 2.1.340 organisation changes and the optional read lock;
+  `docs/improvement-loop.md` bumps the version for every marketplace listing change.
+
+### Claude Code 2.1.341 follow-up (checked 2026-12-10)
+
+- Audit SG409 also reports `customHeadersHelper` (added in 2.1.341) in a repository's settings, by name only, with a
+  note that the settings index lists it for user or managed settings only.
+- Audit SG211 (low): `sandbox.credentials.preset` set to `"none"` in any scope. Since 2.1.341 the sandbox hides saved
+  SSH, cloud and similar logins from sandboxed commands by default, and `"none"` turns that off; the templates and
+  setup never set `preset`.
+- `docs/verified.md` N22 to N26; README, `docs/limits.md`, `docs/deploy-organization.md` (hidden saved logins, the
+  Desktop notes, require 2.1.341 when mixing server-managed with file or MDM settings) and the guide's
+  `untrusted-repos.md` follow; the README advises running setup with 2.1.341 or later, or the audit again after it.
+
+### Review fixes
+
+An adversarial review of the first 0.3.0 tree found these; each reproduced command is a `must_block.tsv` row
+(`v3r_*`), with `must_pass.tsv` rows for the legitimate neighbours.
+
+- The `grep -q '^NAME='` / strict-name exemption could be steered into a value oracle: a brace list smuggling `-e`
+  (`{-esk_test_DEMO,.env}`), a glob or `$` operand, `GREP_OPTIONS`, `RIPGREP_CONFIG_PATH` or ugrep's configuration.
+  The exemption now needs every word literal and neither variable set in the command or the hook's environment;
+  `ug`/`ugrep` are checked like grep and never exempt.
+- The rg `git check-ignore` filter (a first 0.3.0 addition) is removed: a `.gitignore` write, `core.excludesFile` or a
+  nested repository from the same session could make it skip a secret file. A git-ignored secret file counts again.
+- Brace expansion is done by the tokenizer, as bash does it (at most 64 results per word), so `cp -R {secrets,s2}`
+  and `cp -R secrets{,2}` taint their copies.
+- List files feeding readers: `cat|head|tail|sort|grep ... list.txt | xargs CMD`, `CMD $(cat list.txt)` and
+  `while read f; do CMD "$f"; done < list.txt` read the list (64 KB, inside the session folder). Archivers and copiers
+  that read names (`cpio -o/-p`, `tar -T`, `zip -@`, `rsync --files-from`) are list consumers like `xargs`, from a
+  file or a pipe (`find . | cpio -o`, `rg --files --hidden | tar cf - -T -`).
+- Link chains (see Added), and globs with dot-matching turned on (`shopt -s dotglob`, `GLOBIGNORE`, zsh `globdots` or
+  `(D)`), zsh and extglob alternations (`.e(nv|xx)`, `.e@(nv|xx)`).
+- Tracing also through `env SHELLOPTS=xtrace`, a long option before `-x`, zsh `setopt xtrace`, `set -o XTRACE` and
+  `typeset -ft`.
+- Wrappers with their own options: `command -p`, `caffeinate`, `arch`, `script` (BSD and GNU `-c`), `stdbuf`,
+  `ionice`, `nice`, `timeout` now skip exactly the options that take a value; `export -pn` and other flag-only
+  `export` forms are dumps; `security` printers match with global flags (`security -q find-generic-password`).
+- UserPromptSubmit: a prompt that is not a string (an array or object of text parts) is scanned by its string leaves.
+
+### Known gaps
+
+25 rows (was 32). Closed and moved to `must_block.tsv`: `gap_dir_symlink`, `gap_xtrace`, `gap_shell_history`,
+`gap_git_config_list` (redacted in output), `gap_grep_type_filter`, `gap_printer_to_file`,
+`gap_tar_to_file_then_read`, `gap_two_step_copy_read`, `gap_git_tracked_secret`, `gap_xargs_from_file`,
+`gap_prose_smuggle`, and the old examples of `gap_unknown_launcher` (`berglas exec`) and `gap_unknown_secret_cli`
+(`ksm secret get`), whose rows now hold examples that still pass. New rows for what remains: a link created by the
+same command under a computed name (or dangling, then pointed at a secret), a copy read in a later tool call, shell
+startup files, and a URL password read with the Read tool.
+
+Sources: Claude Code documentation (hooks, mcp, server-managed settings, sandboxing) and changelog 2.1.299, 2.1.333,
+2.1.339 and 2.1.340, checked 2026-12-06.
+
 ## [0.2.0] - 2026-12-05
 
 Repositories, plugins and telemetry as ways for a secret to leave, after a review of Claude Code 2.1.333 to 2.1.337,

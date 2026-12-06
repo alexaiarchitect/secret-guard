@@ -59,6 +59,12 @@ filled in. What each part does, with the documentation behind every key, is in
 
 Optional keys the template leaves out, to add if they fit your policy:
 
+- **Hooks a developer cannot edit.** A plugin force-enabled from a remote marketplace (the GitHub marketplace above)
+  runs from a copy in each developer's `~/.claude/plugins` directory, and the documentation says developers "can
+  edit its hooks" there. To make secret-guard's hooks harder to edit, deploy its marketplace to a directory only an
+  administrator can write to, parent directories included, declare that directory by absolute path in managed
+  `extraKnownMarketplaces`, and list the plugin in it by relative path; if you use `strictKnownMarketplaces`, add the
+  directory there too. A developer with admin rights on the machine can still change it.
 - `allowManagedHooksOnly: true`: only managed hooks and hooks of plugins force-enabled in managed `enabledPlugins` run.
   Keep the force-enable above, or secret-guard's hooks stop too (audit SG602). Matching is on the full
   `plugin@marketplace` id.
@@ -68,6 +74,11 @@ Optional keys the template leaves out, to add if they fit your policy:
 - `sandbox.network.allowManagedDomainsOnly: true`.
 - `env` with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"`, if you want the scrub everywhere (the audit accepts it in a
   settings `env`), and `CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"` if you want `@` file mentions off entirely.
+- `permissions.blockReadsOutsideWorkingDirectories: true` (`--target managed --block-outside-reads` adds it to the
+  printed policy):
+  Claude's file tools refuse reads outside the working directories for everyone. Until 0.2.0 the template set it;
+  it is now optional because every developer's file tools then stop reading other repositories and folders they did
+  not open until they add them with `/add-dir`, and a managed `true` cannot be lifted.
 
 ## 3. Things that behave differently under managed delivery
 
@@ -79,10 +90,34 @@ Optional keys the template leaves out, to add if they fit your policy:
 - **Cloud sessions** read only server-managed settings; an MDM profile or file does not reach them.
 - **Existing marketplaces.** A managed marketplace entry replaces a user's entry with the same name; fields do not
   merge.
+- **Secrets in server-managed settings.** Removing a secret from a server-managed configuration does not erase it:
+  the documentation says it "stays in that configuration's earlier versions. Rotate it as well." Keep credentials out
+  of managed settings (use `credentials.envVars` names, not values), and rotate any value that was ever there.
+- **Claude Code 2.1.340 changes for organisations.** A self-hosted Claude apps gateway can set
+  `managed.require_loaded_settings` to refuse requests from people whose Claude Code has not loaded your
+  organisation's settings. Claude Code now usually stops when a Team or Enterprise login expires instead of carrying
+  on with a saved Console sign-in. It warns when a plugin your organisation set up cannot be installed: treat that
+  warning for secret-guard as a rollout failure. For plugins from third-party marketplaces, such as this one, most
+  edits to a marketplace listing now reach people only with a new plugin version or a reinstall; a SHA pin already
+  changes only when you change the `ref`.
+- **Claude Code 2.1.341 changes for organisations.** Sandboxed commands no longer read saved SSH, cloud and similar
+  logins by default (`~/.ssh` apart from public keys and `known_hosts`, AWS, Google Cloud, Azure, Okta, Vault,
+  Terraform, GnuPG). A developer re-allows one location with `sandbox.filesystem.allowRead`, or all of them with
+  `sandbox.credentials.preset` set to `"none"`; Claude Code honours `preset` only from user and managed settings.
+  The changelog adds two notes for Desktop administrators: hiding saved logins is paused in Desktop, except with
+  telemetry off or on third-party providers where Claude Code's own settings turn on the sandbox; and to keep access
+  you set `sandbox.credentials.preset` to `"none"` in managed settings, but without `parentSettingsBehavior:
+  "merge"` any setting there turns the sandbox off. secret-guard's templates do not set `preset`, and the audit
+  reports a `"none"` (SG211). The same release fixed MDM and `managed-settings.json` rules (except
+  `cleanupPeriodDays`) being ignored when server-managed settings held nothing valid; they can now stop startup
+  (`sandbox.failIfUnavailable`). If you mix server-managed settings with a file or MDM policy, require 2.1.341 or
+  later.
 
 ## 4. Update flow
 
-1. Watch for a new release (the repository's releases page or `CHANGELOG.md`).
+1. Watch for a new release (the repository's releases page or `CHANGELOG.md`). Use Claude Code 2.1.340 or later on
+   every machine: an update to 2.1.339 turned some plugins off, and `claude plugin list` shows whether secret-guard is
+   still enabled.
 2. Review the diff between your pinned SHA and the new tag, and the release's `docs/limits.md` and
    `plugin-evals/LAST-RUN.md`.
 3. Generate the policy again with the new `--ref`, or edit only the `ref` value.
@@ -111,9 +146,9 @@ On a pilot machine:
 1. Run `/status` in Claude Code and check that the managed source is listed. For a file or MDM policy, `/plugin`
    should list the marketplace and `secret-guard` as installed.
 2. Run `/secret-guard:audit` in any repository. For a policy delivered as a file, the audit reads it: expected are
-   SG001 to SG014, SG101, SG201 to SG206 PASSED with scope `(managed)`, SG601 PASSED ("managed settings present"),
+   SG001 to SG013, SG101, SG201 to SG206 PASSED with scope `(managed)`, SG601 PASSED ("managed settings present"),
    SG602 PASSED if you set `allowManagedHooksOnly`, and a summary of `0 high, 0 medium`, exit code 0. Information
-   items such as SG504 may remain.
+   items such as SG504, and SG014 unless you added `blockReadsOutsideWorkingDirectories`, may remain.
 3. The audit cannot see MDM profiles or server-managed settings. With those, it reports the managed-scope checks as
    missing and SG601 as information; rely on `/status` there, or check a copy of the policy with
    `python3 skills/audit/scripts/audit.py <repo> --managed-dir <folder holding managed-settings.json>`.
@@ -121,15 +156,15 @@ On a pilot machine:
    again: it must still be denied, by the managed deny rule (and, from Claude Code 2.1.326, possibly also by the
    force-enabled plugin's hook), which shows the guarantee does not depend on the plugin.
 
-The template also sets `permissions.blockReadsOutsideWorkingDirectories: true`: Claude's file tools then refuse reads
-outside the working directories for everyone, and developers add a folder with `/add-dir`. Remove the key before
-deploying if that is too strict. `templates/README.md` lists further optional locks on where plugins, skills and
-hooks may come from (`strictKnownMarketplaces`, `disableSideloadFlags`, `strictPluginOnlyCustomization`), each with
-its side effect. Before Claude Code 2.1.260, a Team or Enterprise session with an old stored API key could start
+The template does not set `permissions.blockReadsOutsideWorkingDirectories` (step 2 lists it as optional).
+`templates/README.md` lists it with the other optional locks, including those on where plugins, skills and hooks may
+come from (`strictKnownMarketplaces`, `disableSideloadFlags`, `strictPluginOnlyCustomization`), each with its side
+effect. Before Claude Code 2.1.260, a Team or Enterprise session with an old stored API key could start
 without server-managed policy (CVE-2026-103012); endpoint-managed files and MDM were not affected.
 
 Sources: https://code.claude.com/docs/en/managed-settings, https://code.claude.com/docs/en/server-managed-settings,
 https://code.claude.com/docs/en/plugins/org, https://code.claude.com/docs/en/plugins/mods/admin,
 https://code.claude.com/docs/en/sandboxing, https://code.claude.com/docs/en/cli-reference (`--safe-mode`),
-https://code.claude.com/docs/en/changelog (2.1.331), https://code.claude.com/docs/en/debug-your-config, and
-[verified.md](verified.md) entries O1, O3, O4, O5, O6, B6, B7, B15, N2, N5, N8.
+https://code.claude.com/docs/en/changelog (2.1.331, 2.1.339, 2.1.340),
+https://code.claude.com/docs/en/debug-your-config, and [verified.md](verified.md) entries O1, O3, O4, O5, O6, B6,
+B7, B15, N2, N5, N8, N13, N15, N18.

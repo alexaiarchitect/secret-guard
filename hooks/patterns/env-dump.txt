@@ -1,4 +1,5 @@
 # secret-guard: commands that print environment variables or stored secrets. Data, not code.
+# After editing, run python3 dev/compile_patterns.py (the hooks load hooks/patterns/compiled.sh).
 #
 # Format: kind<TAB>regex. Blank lines and lines starting with # are ignored. POSIX extended regular expressions,
 # portable to BSD and GNU grep -E (no \d, \b, \s, lookarounds or PCRE).
@@ -10,7 +11,8 @@
 #               stdout redirected to /dev/null, piped straight into a consumer that does not display it
 #               (docker login --password-stdin, wc -c), or a $(...) substitution consumed by a command that does
 #               not display it (curl -H "Authorization: Bearer $(gcloud auth print-access-token)").
-#               "pass NAME" / "pass show" / "pass grep" are handled in pre-tool-use.sh (pass_prints).
+#               "pass NAME" / "pass show" / "pass grep" are handled in pre-tool-use.sh (pass_prints), at command
+#               position only: "pass" as an argument (npm run pass) is not a printer.
 #   code        matched case-sensitively against inline interpreter code (python -c, node -e/-p, ruby -e,
 #               perl -e, awk programs, heredocs fed to an interpreter, code piped into an interpreter).
 #   jqcode      matched against a jq/yq filter.
@@ -21,21 +23,22 @@
 #   declare     with -p, or with only flags (other than -f/-F) and no names; "declare -a arr" is fine
 #   typeset     as declare
 #   launchers   op run, doppler run, aws-vault exec, dotenv/dotenvx run, direnv exec, chamber exec, infisical run,
-#               teller run, envconsul, summon, sops exec-env: transparent; the command after "--" (or the
-#               --command= string) is checked with the same rules
+#               teller run, envconsul, summon, sops exec-env, berglas exec, railway run, ksm exec, bws run:
+#               transparent; the command after "--" (or the --command= string) is checked with the same rules
 
 dump	^printenv( |$)
-dump	^export( +-p)*$
+dump	^export( +-[A-Za-z]*)*$
 dump	^set$
 dump	^compgen( +-[A-Za-z]+)* +-[A-Za-z]*[ev]
 dump	^ps( .*)? [A-Za-z]*e[A-Za-z]*( |$)
 dump	(^| )env:[\/]?( |$)
 dump	\[(system\.)?environment\]::getenvironmentvariables
-dump	^(npm|pnpm) (run|run-script) env( |$)
+dump	^npm (run|run-script) env( |$)
+dump	^pnpm (run|run-script) env( |$)
 dump	^launchctl (getenv|export)( |$)
 
-printer	^security (find-generic-password|find-internet-password)( .*)? -[A-Za-z]*[wg][A-Za-z]*( |$)
-printer	^security dump-keychain( .*)? -[A-Za-z]*d
+printer	^security( +-[A-Za-z]+)* (find-generic-password|find-internet-password)( .*)? -[A-Za-z]*[wg][A-Za-z]*( |$)
+printer	^security( +-[A-Za-z]+)* dump-keychain( .*)? -[A-Za-z]*d
 printer	^gh auth token( |$)
 printer	^python[0-9.]* -m dotenv( .*)? (list|get)( |$)
 printer	^direnv export( |$)
@@ -59,6 +62,7 @@ printer	^op (read|inject)( |$)
 printer	^op item get( .*)? --reveal
 printer	^doppler secrets( |$)
 printer	^vault (read|kv get|login|print token)( |$)
+printer	^bao (read|kv get|login|print token)( |$)
 printer	^gcloud secrets versions access( |$)
 printer	^az keyvault secret show( |$)
 printer	^dotenv( +-[a-z]+ [^ ]+)* (list|get)( |$)
@@ -70,6 +74,17 @@ printer	^secret-tool (lookup|search)( |$)
 printer	^git credential fill( |$)
 printer	^git credential-[a-z]+ get( |$)
 printer	^npm config get .*authtoken
+printer	^ksm secret (get|notation|download)( |$)
+printer	^berglas access( |$)
+printer	^bw (get|list|export)( |$)
+printer	^bws secret (get|list)( |$)
+printer	^lpass (show|export)( |$)
+printer	^gopass (show|cat|otp)( |$)
+printer	^keepassxc-cli (show|export|attachment-export)( |$)
+printer	^akeyless get-(rotated-|dynamic-)?secret-value( |$)
+printer	^conjur variable (value|get)( |$)
+printer	^railway variables( |$)
+printer	^netlify env:(get|list)( |$)
 
 code	os\.environ
 code	os\.getenv|[^A-Za-z_.]getenv\(

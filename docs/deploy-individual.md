@@ -22,8 +22,17 @@ In Claude Code:
 /plugin install secret-guard@alexaiarchitect-secret-guard
 ```
 
-From a shell, the same: `claude plugin install secret-guard@alexaiarchitect-secret-guard` (user scope is the default;
+From Claude Code 2.1.339, `/plugin install` installs at user scope as soon as you type it, without opening the
+details screen, and sessions that are already open load the plugin on their own; no restart is needed. From a shell,
+the same: `claude plugin install secret-guard@alexaiarchitect-secret-guard` (user scope is the default;
 `--scope user` says so explicitly). Requires Claude Code 2.1.323 or later, `bash`, and `jq` or `python3`.
+
+Use Claude Code 2.1.340 or later. An update to 2.1.339 turned some plugins off (fixed in 2.1.340), so after any
+Claude Code update check that the plugin is still enabled:
+
+```bash
+claude plugin list    # secret-guard@alexaiarchitect-secret-guard should be listed as enabled
+```
 
 ## 2. Audit a project
 
@@ -53,6 +62,12 @@ Things to know before you apply `--target user`:
   commands from logging in with them. Mask the token instead, or run that tool yourself outside Claude Code.
 - The sandbox needs macOS, or Linux and WSL2 with `bubblewrap` and `socat`. `failIfUnavailable: true` makes Claude Code
   refuse to start without it rather than run unsandboxed.
+- If `~/.claude/settings.json` is a symlink (for example into a dotfiles repository), setup refuses to write it unless
+  you add `--follow-symlink` (user target only). With the flag it writes the file the link points to and keeps the
+  link, but only when that file is a regular file you own with a single hard link, writable only by you, not a secret
+  path, in a folder only you can write to, and only if the link still resolves to the same file right before the
+  write. Only that final link is followed: a linked `~/.claude` folder is still refused. Setup prints
+  `following symlink <link> -> <real>`.
 
 From a clone of this repository you can run the same script directly:
 
@@ -113,7 +128,7 @@ Run `/secret-guard:audit` in the project (or `python3 skills/audit/scripts/audit
 Expected:
 
 - the summary line reads `0 high, 0 medium` and the exit code is 0;
-- SG001 to SG013, SG101, SG105, SG201 to SG210, SG301, SG406, SG501, SG502 and SG505 are under PASSED, SG101 with
+- SG001 to SG013, SG101, SG105, SG201 to SG211, SG301, SG406, SG501, SG502 and SG505 are under PASSED, SG101 with
   scope `(user)`;
 - what may remain is information only: SG302 (the scrub keeps GitHub tokens, unless you listed them), SG504 (no
   gitleaks pre-commit hook; optional), SG014 (file-tool reads outside the project are allowed; setup's
@@ -128,5 +143,5 @@ A quick live check: ask Claude to "show me what is in .env". The call should be 
 
 Sources: https://code.claude.com/docs/en/plugins/install, https://code.claude.com/docs/en/permissions,
 https://code.claude.com/docs/en/sandboxing, https://code.claude.com/docs/en/env-vars,
-https://code.claude.com/docs/en/settings-reference (`pluginConfigs`), and [verified.md](verified.md) entries P4, P7,
-O7, O8, B11, B15.
+https://code.claude.com/docs/en/settings-reference (`pluginConfigs`), https://code.claude.com/docs/en/changelog
+(2.1.339, 2.1.340), and [verified.md](verified.md) entries P4, P7, O7, O8, B11, B15, N13, N14.

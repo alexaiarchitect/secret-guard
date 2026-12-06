@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # $ in single-quoted text is literal on purpose (regexes, jq programs, advice)
-# secret-guard PostToolUse hook (matcher Write|Edit|NotebookEdit|Bash|PowerShell).
+# secret-guard PostToolUse hook (matcher Write|Edit|NotebookEdit|Bash|PowerShell|Grep).
 #
 # After Write/Edit/NotebookEdit: scans the written file on disk for high-confidence credential shapes
 # (hooks/patterns/credential-shapes.txt). On a hit it returns decision "block" with the file, line number and
@@ -78,7 +78,8 @@ scan_file() {
     text=${line#*:}
     i=0
     while [ "$i" -lt "$n" ]; do
-      if [[ $text =~ ${SG_SHAPE_RES[i]} ]]; then
+      # redact-only shapes (credentials in URLs) are redacted from output but do not block a written file
+      if [ "${SG_SHAPE_SCOPE[i]}" = all ] && [[ $text =~ ${SG_SHAPE_RES[i]} ]]; then
         val=${BASH_REMATCH[0]}
         if [ "$fixture" -eq 1 ] && [[ $val =~ $RE_FAKE ]]; then
           i=$((i + 1))
@@ -141,7 +142,7 @@ redact_output() {
       all=$(printf '%s' "$SG_INPUT" | "$SG_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["tool_response"].replace("\x00", "\n"))')
     fi
   fi
-  if ! sg_scan_shapes "$all"; then return 0; fi
+  if ! sg_scan_shapes "$all" redact; then return 0; fi
   table=$(sg_shape_table redact)
   msg="secret-guard redacted output shaped like a credential ($SG_SHAPE_HITS) from this $SG_TOOL result; Claude was not shown the value. Do not try to print it again. If it is a real credential, tell the user to rotate it, and refer to secrets by variable NAME in later commands."
   if [ "$SG_PARSER" = jq ]; then

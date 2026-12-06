@@ -1,4 +1,6 @@
-# secret-guard: names of secret files and folders, as globs. Data, not code. One shared source for:
+# secret-guard: names of secret files and folders, as globs. Data, not code.
+# After editing, run python3 dev/compile_patterns.py (the hooks load hooks/patterns/compiled.sh).
+# One shared source for:
 #   - the filesystem sweep that decides whether a recursive search (grep -r, rg, find -exec, Grep tool, xargs from a
 #     lister) would read a secret file: each candidate found here is then checked against paths.txt;
 #   - the negated globs given to the Grep tool when its search root holds a secret file (updatedInput).
@@ -55,3 +57,10 @@ secrets/
 .password-store/
 .config/gcloud/
 .docker/config.json
+.zsh_history
+.bash_history
+fish_history
+.psql_history
+.mysql_history
+.python_history
+.node_repl_history

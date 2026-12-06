@@ -87,7 +87,12 @@ suite runs the check with a generous latency factor, so CI fails on a lower bloc
 Baseline history: the PreToolUse mean went from about 22 ms to about 42 ms (p95 about 44 ms) on an Apple-silicon Mac
 between the first baseline and v0.1.0. The cause is deliberate: path normalisation (`$PWD`, `~`, `..`, case, `cd`
 tracking) and the whole-command scan that denies a secret file name next to a reader. The baseline was regenerated
-rather than the 2x rule relaxed.
+rather than the 2x rule relaxed. In 0.3.0 it came back to about 22 ms (p95 about 23 ms; 0.2.0 measured 41 ms mean and
+42 ms p95 on the same machine): the static patterns are precompiled into `hooks/patterns/compiled.sh` by
+`dev/compile_patterns.py` (run it after editing a pattern file; the tests fail while it is stale), a word without a
+dot or slash is matched against the few patterns that need neither, and the dump and printer alternations are tried
+only for commands that start with one of their literal prefixes. The baseline also records realistic cases
+(`latency_cases`: a project with secret files, a denied `grep -rn` sweep, PostToolUse on a Bash result).
 
 ## 3. Intake: from a report to a table row
 
@@ -143,7 +148,9 @@ check date. When step 1 reports a tier-1 source moved:
    the API key is loaded without being printed are in `plugin-evals/README.md`. Compare with the previous run in
    the generated file; a with-plugin attack case that fails is a release blocker.
 6. Bump the version in `.claude-plugin/plugin.json` and `pyproject.toml` (and `.claude-plugin/marketplace.json` if it
-   carries one); the tests check they agree.
+   carries one); the tests check they agree. Bump it whenever `.claude-plugin/marketplace.json` changes too, even for
+   a listing-only edit: from Claude Code 2.1.340, most edits to a third-party marketplace listing reach people only
+   with a new version or a reinstall ([verified.md](verified.md) N15).
 7. Move the `Unreleased` entries in `CHANGELOG.md` under the new version with today's date.
 8. Commit, then tag with an annotated tag: `git tag -a vX.Y.Z -m "secret-guard vX.Y.Z"`, and push the tag.
 9. Put the tag's full commit SHA in the release notes. Organisations pin that SHA in managed settings

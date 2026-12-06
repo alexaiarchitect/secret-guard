@@ -19,6 +19,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "hooks"
+PATTERNS_DIR = HOOKS / "patterns"
 RUNNER = ROOT / "tests" / "run_hook_cases.sh"
 CASES = ROOT / "tests" / "hook_cases"
 BASH = "/bin/bash" if Path("/bin/bash").exists() else shutil.which("bash")
@@ -101,6 +102,18 @@ def decision(proc):
     return "pass"
 
 
+def fails_closed(script, proc):
+    """PreToolUse and PostToolUse block a failure with exit 2. UserPromptSubmit never relies on exit 2 (for a plugin's
+    UserPromptSubmit hook, exit 2 with blank stdout and "No such file" on stderr is a non-blocking error): it prints a
+    block decision on stdout and exits 0."""
+    if script != "user-prompt-submit.sh":
+        return proc.returncode == 2
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return False
+    out = json.loads(proc.stdout)
+    return out.get("decision") == "block" and "fail closed" in out.get("reason", "")
+
+
 # ------------------------------------------------------------------ case tables under each parser mode
 
 
@@ -153,19 +166,19 @@ def test_table_sizes_and_shape():
 @pytest.mark.parametrize("script", GUARDS)
 def test_invalid_json_blocks(script):
     proc = run_hook(script, None, raw=b"{not json")
-    assert proc.returncode == 2
+    assert fails_closed(script, proc)
 
 
 @pytest.mark.parametrize("script", GUARDS)
 def test_empty_stdin_blocks(script):
     proc = run_hook(script, None, raw=b"")
-    assert proc.returncode == 2
+    assert fails_closed(script, proc)
 
 
 @pytest.mark.parametrize("script", GUARDS)
 def test_non_object_json_blocks(script):
     proc = run_hook(script, None, raw=b'["a"]')
-    assert proc.returncode == 2
+    assert fails_closed(script, proc)
 
 
 @pytest.mark.parametrize("script", GUARDS)
@@ -179,8 +192,10 @@ def test_no_parser_blocks_with_install_hint(script, tmp_path):
         "prompt": "hello",
     }
     proc = run_hook(script, payload, path=path)
-    assert proc.returncode == 2
+    assert fails_closed(script, proc)
     assert b"install jq" in proc.stderr and b"python3" in proc.stderr
+    if script == "user-prompt-submit.sh":
+        assert "install jq" in json.loads(proc.stdout)["reason"]
 
 
 # ------------------------------------------------------------------ never print values
@@ -521,7 +536,7 @@ def test_fuzz_control_bytes(parser, tmp_path):
 @pytest.mark.parametrize("raw", [b"null", b'"x"', b"[1]", b"42"])
 @pytest.mark.parametrize("script", GUARDS)
 def test_malformed_top_level_blocks(script, raw):
-    assert run_hook(script, None, raw=raw).returncode == 2
+    assert fails_closed(script, run_hook(script, None, raw=raw))
 
 
 @pytest.mark.parametrize(
@@ -666,7 +681,7 @@ def test_large_inputs_finish_in_time(label, tmp_path):
 def test_two_json_documents_block():
     two = b'{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"npm test"}}{"x":1}'
     for script in GUARDS:
-        assert run_hook(script, None, raw=two).returncode == 2
+        assert fails_closed(script, run_hook(script, None, raw=two))
 
 
 def _rg_command():
@@ -886,3 +901,128 @@ def test_internal_error_fails_closed(tmp_path):
     }
     proc = subprocess.run([BASH, str(script)], input=json.dumps(payload).encode(), capture_output=True)
     assert proc.returncode == 2
+
+
+# ------------------------------------------------------------------ 0.3.0
+
+
+def _copy_hooks(tmp_path):
+    copy = tmp_path / "plugin" / "hooks"
+    shutil.copytree(HOOKS, copy)
+    return copy
+
+
+def _run_copy(copy, script, payload, env_extra=None):
+    env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(copy.parent), **(env_extra or {}))
+    return subprocess.run(
+        [BASH, str(copy / script)], input=json.dumps(payload).encode(), capture_output=True, env=env, timeout=30
+    )
+
+
+PROMPT = {"hook_event_name": "UserPromptSubmit", "cwd": "/tmp", "prompt": "hello"}
+
+
+@pytest.mark.parametrize("missing", ["pattern", "library"])
+def test_prompt_hook_blocks_with_json_when_its_files_are_missing(missing, tmp_path):
+    """A plugin's UserPromptSubmit hook that exits 2 with blank stdout and "No such file" on stderr does not block
+    (Claude Code documentation): the hook must print a block decision on stdout instead, whatever failed."""
+    copy = _copy_hooks(tmp_path)
+    if missing == "pattern":
+        (copy / "patterns" / "compiled.sh").unlink()
+        (copy / "patterns" / "credential-shapes.txt").unlink()
+    else:
+        (copy / "lib" / "common.sh").unlink()
+    proc = _run_copy(copy, "user-prompt-submit.sh", PROMPT)
+    assert proc.returncode == 0 and proc.stdout.strip()
+    out = json.loads(proc.stdout)
+    assert out["decision"] == "block" and "fail closed" in out["reason"]
+    if missing == "pattern":
+        assert "credential-shapes.txt is missing" in out["reason"]
+
+
+def test_prompt_hook_internal_error_blocks_with_json(tmp_path):
+    copy = _copy_hooks(tmp_path)
+    script = copy / "user-prompt-submit.sh"
+    script.write_text(
+        script.read_text().replace("sg_load_shapes\n", 'sg_load_shapes\n: "$undefined_probe_variable"\n', 1)
+    )
+    proc = _run_copy(copy, "user-prompt-submit.sh", PROMPT)
+    assert proc.returncode == 0 and json.loads(proc.stdout)["decision"] == "block"
+
+
+def test_pretooluse_missing_or_unreadable_pattern_file_names_the_path(tmp_path):
+    copy = _copy_hooks(tmp_path)
+    (copy / "patterns" / "compiled.sh").unlink()
+    payload = {"hook_event_name": "PreToolUse", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+    paths = copy / "patterns" / "paths.txt"
+    if os.geteuid() != 0:
+        paths.chmod(0)
+        proc = _run_copy(copy, "pre-tool-use.sh", payload)
+        assert proc.returncode == 2
+        assert f"pattern file {paths} is not a readable file".encode() in proc.stderr
+        paths.chmod(0o644)
+    paths.unlink()
+    proc = _run_copy(copy, "pre-tool-use.sh", payload)
+    assert proc.returncode == 2
+    assert f"pattern file {paths} is missing".encode() in proc.stderr
+    # the .txt sources alone (no compiled.sh) give the same decisions
+    shutil.copy(PATTERNS_DIR / "paths.txt", paths)
+    for cmd, want in (("cat .env", "deny"), ("npm test", "pass")):
+        payload["tool_input"] = {"command": cmd}
+        assert decision(_run_copy(copy, "pre-tool-use.sh", payload)) == want
+
+
+def test_rg_sweep_counts_git_ignored_secret_files(tmp_path):
+    """ripgrep skips git-ignored files, but the hook does not rely on it: the ignore rules can be changed from the
+    same session (a .gitignore write, core.excludesFile, a nested repository), so an ignored secret file still makes
+    an rg sweep a deny, with the ready "Run instead" command."""
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("TODO\n")
+    (tmp_path / ".env").write_text("K=1\n")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(".env\n")
+    proc = pre("Bash", {"command": "rg --hidden TODO"}, cwd=str(tmp_path))
+    assert decision(proc) == "deny"
+    assert "Run instead:" in json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert decision(pre("Bash", {"command": "rg TODO src"}, cwd=str(tmp_path))) == "pass"
+
+
+@pytest.mark.parametrize("parser", ["jq", "python"])
+def test_prompt_that_is_not_a_string_is_scanned(parser, tmp_path):
+    """A prompt sent as an array or object (text parts) is scanned by its string leaves, not let through."""
+    if not _mode_available(parser):
+        pytest.skip(parser + " is not installed")
+    path = _restricted_path(tmp_path, {"python3", "python"} if parser == "jq" else {"jq"})
+    for prompt in ([FAKE_GHP], {"parts": [{"text": "token " + FAKE_GHP}]}):
+        proc = run_hook("user-prompt-submit.sh", {"hook_event_name": "UserPromptSubmit", "prompt": prompt}, path=path)
+        assert proc.returncode == 0 and json.loads(proc.stdout)["decision"] == "block"
+        assert FAKE_GHP.encode() not in proc.stdout
+    proc = run_hook("user-prompt-submit.sh", {"hook_event_name": "UserPromptSubmit", "prompt": ["hello"]}, path=path)
+    assert proc.returncode == 0 and proc.stdout == b""
+
+
+def test_probe_exemption_needs_a_clean_environment(tmp_path):
+    """GREP_OPTIONS or RIPGREP_CONFIG_PATH in the environment the hook shares with the Bash tool can add a pattern:
+    the strict name check is then not exempt."""
+    (tmp_path / ".env").write_text("K=1\n")
+    cmd = {"command": "grep -q '^K=' .env"}
+    assert decision(pre("Bash", cmd, cwd=str(tmp_path))) == "pass"
+    for var in ("GREP_OPTIONS", "RIPGREP_CONFIG_PATH"):
+        assert decision(pre("Bash", cmd, cwd=str(tmp_path), env_extra={var: "-eK=1"})) == "deny", var
+
+
+def test_quiet_sweep_reason_explains_the_oracle(tmp_path):
+    (tmp_path / ".env").write_text("K=1\n")
+    proc = pre("Bash", {"command": "grep -rc 'K=1' ."}, cwd=str(tmp_path))
+    reason = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "guessed value" in reason and "grep -q '^NAME=' .env" in reason and "Run instead:" in reason
+
+
+def test_large_input_is_read_whole(tmp_path):
+    """The input is read with the read builtin up to 16 KB and with cat after that: a command past that size is
+    still seen whole (a secret read at the very end is denied)."""
+    filler = "echo " + "x" * 40000
+    assert decision(pre("Bash", {"command": filler + "\ncat .env"}, cwd=str(tmp_path))) == "deny"
+    assert decision(pre("Bash", {"command": filler + "\nnpm test\n"}, cwd=str(tmp_path))) == "pass"

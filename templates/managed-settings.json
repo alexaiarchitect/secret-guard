@@ -59,8 +59,7 @@
     "ask": [
       "Bash(git push *)",
       "WebFetch"
-    ],
-    "blockReadsOutsideWorkingDirectories": true
+    ]
   },
   "sandbox": {
     "enabled": true,

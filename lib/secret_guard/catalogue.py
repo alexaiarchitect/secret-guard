@@ -147,8 +147,9 @@ PROJECT_DENY = PROJECT_READ_DENY + HOME_READ_DENY + RUNTIME_READ_DENY + PROC_REA
 #: Opt-in: the file tools refuse reads outside the working directories in every
 #: permission mode (settings-reference, `permissions.blockReadsOutsideWorkingDirectories`,
 #: v2.1.257+, scope "Any file": "A `true` in any file applies"). Not added to
-#: project settings; user settings only with `--block-outside-reads`, and in the
-#: managed template.
+#: project settings; user and managed settings only with `--block-outside-reads`
+#: (0.3.0 took it out of the managed template: it changes what every developer's
+#: file tools may read, so templates/README.md lists it with the optional locks).
 BLOCK_OUTSIDE_READS = "blockReadsOutsideWorkingDirectories"
 PERMISSION_STRICT_BOOLEANS = [(BLOCK_OUTSIDE_READS, True)]
 
@@ -333,19 +334,26 @@ def marketplace_entry(ref=None) -> dict:
     return {"source": source}
 
 
-def managed_settings(ref: str = REF_PLACEHOLDER, env_vars=None, domains=None) -> dict:
+def managed_settings(
+    ref: str = REF_PLACEHOLDER, env_vars=None, domains=None, block_outside_reads: bool = False
+) -> dict:
     """A complete managed-settings.json for an organisation (print-only).
 
     Key names and shapes: plugins/org "Require a marketplace and its plugins"
     (`extraKnownMarketplaces`, `enabledPlugins`), plugins/marketplace-reference
     (`ref`), settings-reference (`permissions`, `sandbox`, `pluginConfigs`) and
     plugins/mods/admin (`allowManagedModsOnly`). `blockReadsOutsideWorkingDirectories`
-    has scope "Any file", so managed settings set it for everyone.
+    has scope "Any file", so in managed settings it applies to everyone; it is
+    therefore opt-in (`block_outside_reads`, setup's `--block-outside-reads`) and
+    listed with the optional locks in templates/README.md, not in the template.
     """
+    permissions = {"deny": list(PROJECT_DENY), "ask": list(ASK)}
+    if block_outside_reads:
+        permissions[BLOCK_OUTSIDE_READS] = True
     return {
         "extraKnownMarketplaces": {MARKETPLACE_NAME: marketplace_entry(ref)},
         "enabledPlugins": {PLUGIN_ID: True},
-        "permissions": {"deny": list(PROJECT_DENY), "ask": list(ASK), BLOCK_OUTSIDE_READS: True},
+        "permissions": permissions,
         "sandbox": sandbox_block(env_vars, domains),
         "pluginConfigs": {
             BUILTIN_GUARD_ID: {"options": {"allowManagedModsOnly": True}},

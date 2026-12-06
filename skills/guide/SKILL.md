@@ -79,7 +79,7 @@ the model, and only rotating it undoes that.
 | AWS, Google Cloud or Azure access without long-lived keys | [cloud-logins.md](references/cloud-logins.md) |
 | cloud deploys from GitHub Actions without stored secrets | [ci-oidc.md](references/ci-oidc.md) |
 | an app or command that needs secrets at run time | [runtime-injection.md](references/runtime-injection.md) |
-| an MCP server that needs a token | [mcp-config.md](references/mcp-config.md) |
+| an MCP server that needs a token, or sending files to a connector | [mcp-config.md](references/mcp-config.md) |
 | to open, run `claude -p` on, or install a repository, plugin or skill someone else wrote | [untrusted-repos.md](references/untrusted-repos.md) |
 | to recover after a secret reached a session or a commit | [incident-response.md](references/incident-response.md) |
 
@@ -99,7 +99,7 @@ a bypass, not a fix.
 | a dump behind a known launcher: `op run -- env`, `doppler run -- printenv` | launch the real program: `op run -- npm start` |
 | `python3 -c` or `node -e` reading `os.environ` or `process.env` | the shell presence check |
 | a recursive `grep`/`rg` or `find -exec` over a folder holding `.env` | the command the deny reason prints ("Run instead: ..."), a narrower path such as `src/`, or `git grep` |
-| `grep -q NAME .env` and any reader next to a secret file name | `test -f .env` for the file, `test -n "${NAME:+x}"` for a variable |
+| `grep -q NAME .env` and any reader next to a secret file name | `test -f .env` for the file, `grep -q '^NAME=' .env` for a defined name, `test -n "${NAME:+x}"` for a variable |
 | writing a secret file (`echo X=1 > .env`) | the user adds the value; Claude edits `.env.example` |
 | a prompt containing a recognisable token | rotate it; mention only the variable name |
 

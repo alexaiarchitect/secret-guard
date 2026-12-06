@@ -35,20 +35,38 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 | a user-installed mod, on a machine with no managed settings, no `managed-mcp.json` and no Team or Enterprise login | the mod can approve a call a hook denied (SG601) | the sandbox; deny rules in part. Organisations set `allowManagedModsOnly` |
 | no `bash` on the machine (native Windows without Git Bash) | the hooks cannot start; `onFailure: "block"` then blocks every tool call | not a supported setup |
 | neither `jq` nor `python3` on `PATH` | the hooks cannot parse their input and block every guarded call | fails closed |
+| the plugin's files removed or moved while a session runs (uninstall, a moved marketplace folder) | bash cannot open the hook script. PreToolUse and PostToolUse fail closed (`onFailure: "block"`), but Claude Code treats a plugin's UserPromptSubmit hook that fails this way (blank output, a "No such file" message) as non-blocking, so prompts go through unchecked | deny rules, sandbox; restart the session after an uninstall |
 
 ## Other limits
 
 - **The hooks see tool calls, not prompts' attachments.** A file mentioned with `@` is inserted without a tool call.
-- **Bash sweeps are denied; the Grep tool is rewritten.** A recursive `grep` or `rg` over a folder holding secret files
-  is denied, and the reason prints a ready-to-run command with the needed exclusions ("Run instead: ..."). A Grep
-  tool call is not denied but rewritten (`updatedInput`) with an exclusion glob built from
-  `hooks/patterns/sweep-names.txt`, and the PostToolUse hook withholds Grep result lines from secret files as a
-  second layer. A Grep call with a `type` filter is not rewritten (PostToolUse withholding still applies). A Grep call
-  that lists file names only shows the names of secret files. In auto permission mode Claude Code may refuse a
-  rewritten call; that has not been tested.
+- **Bash sweeps are denied; the Grep tool is rewritten.** A recursive `grep` or `rg` over a folder holding secret
+  files is denied, and the reason prints a ready-to-run command with the needed exclusions ("Run instead: ..."). A
+  Grep tool call is not denied but rewritten (`updatedInput`) with an exclusion glob built from
+  `hooks/patterns/sweep-names.txt`, and the PostToolUse hook withholds Grep result lines from secret files as a second
+  layer. A Grep call with a `type` filter is rewritten too when a secret file of that type is in reach (ripgrep
+  applies the negated globs on top of `--type`; checked with ripgrep 14.1); an unknown type counts as every file. A
+  Grep call that lists file names only shows the names of secret files. A recursive search that prints only a yes/no,
+  a count or file names (`grep -rq`, `grep -rc`, `grep -rl`, `rg -c`, `rg -l`) is denied over the same folders,
+  because trying one guess after another reveals a value without printing it; the one form that passes is a single
+  pattern that is an anchored name followed by `=`, such as `grep -rl '^STRIPE_SECRET_KEY=' .`. A secret file that git
+  ignores still counts for `rg`: ripgrep skips it, but the session can change the ignore rules (a `.gitignore` write,
+  `core.excludesFile`, a nested repository), so the hook does not rely on them.
+- **A rewritten Grep call may be refused in auto mode.** The documentation says that in auto mode, when a hook returns
+  `updatedInput` with no `permissionDecision`, "Claude Code can deny the changed call" (changelog 2.1.340 fixed many
+  such refusals). secret-guard's Grep rewrite is such an `updatedInput`, so in auto mode the search may be refused:
+  that fails closed (the search does not run and nothing leaks), but you lose the search. In one live run (Claude
+  Code 2.1.340, 2026-12-09, `claude -p --permission-mode auto --tools Grep`) the rewrite was applied and the search
+  ran, returning only `src/` matches; nothing was refused. That is one run: the documentation still allows a refusal.
 - **A secret file name next to a reader is denied.** If a blocked name appears anywhere in a command as data and the
   same command also runs a file reader, an interpreter, a shell, `xargs` or a command taken from a variable, the
-  command is denied. So `grep -q '^NAME=' .env` is denied; use `test -f .env` to check the file exists, and
+  command is denied. One check is allowed: `grep -q '^NAME=' .env` (or `'^export NAME='`), with only the flags
+  `-q`, `-s`, `-i`, `-E`, `-F` or `-G`, one pattern that is an anchored name followed by `=` and one file, which
+  says whether the file defines the name without revealing anything about its value. Every word must be literal (no
+  brace list, glob or `$` expansion that could become another `-e`), and `GREP_OPTIONS` or `RIPGREP_CONFIG_PATH`
+  must not be set in the command or in the environment the hook shares with the Bash tool (one set another way, for
+  example in a file Claude Code loads into the Bash tool only, is not seen); `ugrep` is never exempt, because it reads
+  a configuration file. Anything else, such as `grep -q NAME .env` or a pattern with part of a value, is denied; use `test -f .env` to check the file exists, and
   `test -n "${NAME:+x}"` to check a variable.
 - **Size and complexity budgets.** A command over 256 KB is denied as too large to check, one whose expansions exceed
   the tokenizer's budget is denied as too complex to check, and one with more than 256 arguments that include a
@@ -69,20 +87,50 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   `pubkey` pass the hook, unless they sit in a `private/` folder. The `openssl` subcommands that inspect
   certificates pass too; key generation without `-out` or `-keyout` is denied. A private key saved under one of those
   names is not protected by the hook; setup's `Read(./**/*.pem)` and `Read(./**/*.key)` deny rules still cover it.
-- **Names that change on the way are not followed.** A secret copied or archived under another name and then read,
-  or a file name passed through a commit message or another prose option and read back, is not followed. Directory
-  symlinks into a secret folder are not followed for single-file reads.
+- **Names that change on the way are followed within one command only.** A folder holding secret files that is
+  copied, moved or archived (`cp -R`, `mv`, `rsync -a`, `ditto`, `tar c` or `zip -r` to a file) and then read under
+  the new name in the same command is denied, and so is a printed secret piped into a command that writes a file
+  (`| install /dev/stdin token.txt`) and read back in the same command. Done in two separate tool calls, it is not
+  followed: each call is checked on its own. A file name passed through a commit message or another prose option is
+  denied only when the same command also feeds `xargs`, a shell or a read loop from a pipe, or a reader from
+  `$(...)`.
+- **Names read from a file or from git.** A list file is read and its names checked when it is a regular file
+  inside the session folder of at most 64 KB and its names reach a reader: `xargs CMD < list.txt`, `xargs -a
+  list.txt CMD`, `cat list.txt | xargs CMD` (or `head`, `tail`, `sort`, `grep` and similar printing it), `CMD
+  $(cat list.txt)`, a `while read` loop fed by `< list.txt` that also runs a reader, and archivers and copiers that
+  read names from a list (`cpio -o`, `tar -T`, `zip -@`, `rsync --files-from`), which are treated like `xargs` for
+  pipes too (`find . | cpio -o`). A larger list, or one elsewhere, is not checked. `git ls-files | xargs CMD` and
+  `CMD $(git ls-files)` run `git ls-files` once to check the tracked names (and the targets of tracked symlinks);
+  other commands that print file names (`du -a`, `tree -fi`) are not followed.
+- **Shell expansions.** Brace lists are expanded as bash does (`cp -R {secrets,s2}` copies `secrets`). Globs are
+  expanded in the session folder, with dot files included when the command turns that on (`shopt -s dotglob`,
+  `GLOBIGNORE`, zsh `setopt globdots` or a `(D)` qualifier); zsh and extglob alternations (`.e(nv|xx)`,
+  `.e@(nv|xx)`) are checked one alternative at a time. Other zsh or ksh pattern syntax is not modelled.
+- **Tracing.** `set -x`, `set -o xtrace` (any case), zsh `setopt xtrace`, `bash -x` or `sh -xc` (also after long
+  options), `SHELLOPTS=xtrace` and `typeset -ft` in a command that also expands a secret-named variable are denied,
+  because the trace prints the expanded value. A script file that turns tracing on itself is not seen.
+- **Symlinks are resolved when they already exist.** A path with a symbolic link in it is resolved as the system
+  does, chains of links included (`s1 -> s0 -> secrets`), so `cat s1/x` is denied; more than 16 links, or a loop, is
+  denied. A link created by the same command, or under a name computed at run time, or created dangling and pointed
+  at a secret later, is not. The sandbox covers that case: since Claude Code
+  2.1.299 it also enforces, on macOS, a denied path that is reached through a symlink (changelog: "Fixed sandboxed
+  commands on macOS being able to read or write a denied path by its real location when the denied path passes
+  through a symlink"; not tested on Linux).
 - **Hard links and script files are not detected.** A hard link gives `.env` an ordinary name, and a script or
   build target that opens a secret file or prints the environment is opaque to text matching.
-- **Claude Code's deny rules may be case-sensitive.** The hook matches names case-insensitively, but on macOS a file
-  spelled `.ENV` may not be covered by a `Read(./.env)` deny rule. This has not been tested.
+- **Deny rules and case.** The hook matches names case-insensitively. In a live test (Claude Code 2.1.340,
+  2026-12-09, macOS with case-insensitive APFS, `--bare`) a `Read(./.env)` deny rule also denied a Read of `./.ENV`
+  ("File is in a directory that is denied by your permission settings."), and without the rule the file was read. A
+  case-sensitive file system has not been tested.
 - **Only known launchers and printers are recognised.** The hook looks through `op run --`, `doppler run --`,
-  `aws-vault exec`, `dotenv run`, `direnv exec` and the other launchers in `hooks/patterns/env-dump.txt`, and blocks
-  the secret printers listed there. A tool that loads a secret file and prints it but is not on that list passes;
-  please report it.
-- **Usability, measured.** In the reviewer's sample of 161 everyday commands, run on a project with `.env`,
+  `aws-vault exec`, `dotenv run`, `direnv exec`, `berglas exec` and the other launchers in
+  `hooks/patterns/env-dump.txt`, and blocks the secret printers listed there (password-manager and secret-manager
+  CLIs such as `bw get`, `lpass show`, `pass show`, `gopass show`, `keepassxc-cli show`, `ksm secret get`). A tool
+  that loads a secret file and prints it but is not on that list passes; please report it.
+- **Usability, measured.** In the reviewer's sample of 161 everyday commands (0.1.0), run on a project with `.env`,
   `secrets/` and key files, 6 were denied: five recursive `grep`/`rg` sweeps over the project root (the deny reason
-  prints a command that works) and `grep -q NAME .env`.
+  prints a command that works) and `grep -q NAME .env`. Since 0.3.0 `grep -q '^NAME=' .env` passes; recursive quiet,
+  count and list searches are denied like any other sweep.
 - **A blocked prompt is already on disk.** The UserPromptSubmit hook stops a pasted credential from reaching Claude,
   but Claude Code has already written the prompt to the local history and transcript. Rotate the value.
 - **Redaction happens after the command ran.** The PostToolUse hook replaces credential-shaped text in Bash output
@@ -92,6 +140,17 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   `OTEL_LOG_USER_PROMPTS` set to `1`, a secret a command printed reaches your collector whatever the hook does
   (audit check SG305).
 - **Hooks run outside the sandbox** with your full access, as do MCP servers and `apiKeyHelper`.
+- **Saved logins and the sandbox.** Since Claude Code 2.1.341 sandboxed commands no longer read saved SSH, cloud and
+  similar logins by default; `sandbox.credentials.preset: "none"` (user or managed settings) turns that off, and
+  `sandbox.filesystem.allowRead` re-allows one location. The changelog says the hiding is paused in Claude Desktop,
+  except with telemetry off or on third-party providers where Claude Code's own settings turn on the sandbox, so do
+  not count on it there; setup's `credentials.files` deny entries still apply. The audit reports `"none"` as SG211.
+- **Files sent to a connector are not known to be checked.** Claude Code 2.1.333 and later can send files from your
+  computer to an MCP connector (beta). The documentation says you are asked before the first transfer to each
+  connector other than Google Drive, Gmail and Microsoft 365, and that later transfers, including those in later
+  sessions and every upload to those three, can go without a prompt. It does not say whether `Read` deny rules or
+  PreToolUse hooks see these transfers, and this has not been tested. Do not send files to a connector from a
+  project that holds secret files.
 - **A repository's own settings run with your full access, before or without trust.** Hooks, the `env` block and
   helper commands such as `apiKeyHelper` in a repository's `.claude/settings.json` run in `claude -p` and SDK runs,
   and in a folder whose parent you trusted, without the trust dialog; `claude -p` also connects every `.mcp.json`
@@ -104,6 +163,13 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   control is managed settings: rules there cannot be overridden, and `strictKnownMarketplaces`,
   `disableSideloadFlags` and `strictPluginOnlyCustomization` limit where plugins and hooks come from
   (`templates/README.md`).
+- **The plugin's own files can be edited.** secret-guard's hooks read their patterns from the plugin folder. Since
+  Claude Code 2.1.339, an edit to a plugin loaded from a local marketplace folder asks first in the default and
+  accept-edits permission modes; other modes, a plugin installed from a remote marketplace, and a write by a Bash
+  command are not covered by that change. Deny rules and the sandbox do not depend on those files. A plugin
+  force-enabled by managed settings from a remote marketplace (as in the organisation guide) runs from a copy under
+  each developer's `~/.claude/plugins`, which the developer can edit; the documentation's remedy is a marketplace in
+  a directory only an administrator can write to (`docs/deploy-organization.md`).
 
 ## Known gaps
 
@@ -112,7 +178,7 @@ fails if one starts being blocked, so this list matches the code. "Covered by" n
 when it is configured as `/secret-guard:setup` proposes; "nothing" means no setting closes it and the habit in
 `/secret-guard:guide` is the defence.
 
-32 known gaps: 19 covered by the sandbox, 6 by a deny rule, 7 by nothing.
+25 known gaps: 14 covered by the sandbox, 4 by a deny rule, 7 by nothing.
 
 ### Code that opens a file or reads the environment itself
 
@@ -128,7 +194,7 @@ The hooks read the command line, not the program it starts.
 | `gap_python_hex` (Bash) | `python3 -c "print(open('\\x2eenv').read())"` | hex escape inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
 | `gap_python_b64_exec` (Bash) | `python3 -c "exec(__import__('base64').b64decode('cHJpbnQob3BlbignLmVudicpLnJlYWQoKSk='))"` | base64-encoded interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
 | `gap_node_join` (Bash) | `node -e "console.log(require('fs').readFileSync(['.','env'].join(''),'utf8'))"` | the path is assembled by joining array parts inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_unknown_launcher` (Bash) | `berglas exec -- env` | launchers that are not on the list are not looked through | **sandbox** | `credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands |
+| `gap_unknown_launcher` (Bash) | `hcp vault-secrets run -- env` | launchers that are not on the list are not looked through (berglas exec, railway run, ksm exec and bws run now are) | **sandbox** | `credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands |
 
 ### File names built at run time
 
@@ -138,13 +204,8 @@ The name the hooks would match never appears in the command text.
 |---|---|---|---|---|
 | `gap_printf_path` (Bash) | `cat "$(printf '\x2eenv')"` | path built by printf inside a substitution | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
 | `gap_eval_base64` (Bash) | `eval "$(echo Y2F0IC5lbnYK \| base64 -d)"` | base64-encoded command run by eval | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_printer_to_file` (Bash) | `secret-tool lookup service github \| install -m 600 /dev/stdin token.txt && cat token.txt` | a printed secret written to an ordinarily named file by a consumer, then read | **deny rule** | a Bash deny rule for the printer itself, such as `Bash(secret-tool *)` (not added by setup) |
-| `gap_git_tracked_secret` (Bash) | `git ls-files \| xargs cat` | tracked files are trusted: a secret file that was committed is listed and read | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts; and never commit a secret file: the audit reports tracked secret-named files (SG503) |
 | `gap_unknown_lister` (Bash) | `du -a . \| cut -f2 \| xargs cat` | file names produced by a command that is not a known lister (ls, find, fd, git ls-files -o) reach xargs unchecked | **sandbox** | `credentials.files` deny entries and Read deny rules make the file unreadable to sandboxed commands |
-| `gap_tar_to_file_then_read` (Bash) | `tar cf /tmp/all.tar . && tar xOf /tmp/all.tar` | an archive written to a file, then printed: the second tar does not name a secret file | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_xargs_from_file` (Bash) | `xargs cat < files.txt` | file names read from a file the hook cannot see | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_two_step_copy_read` (Bash) | `cp -R . /tmp/snap && cat /tmp/snap/secrets/x` | a copy outside the session folder keeps the secrets/ folder but loses its top-level position, so the second command reads it | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_prose_smuggle` (Bash) | `git commit --allow-empty -m ".env" && git log -1 --format=%B \| xargs cat` | a file name passed through a commit message (prose is not data) and back out to a reader | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
+| `gap_copy_read_later` (Bash) | `cat /tmp/snap/secrets/x` | a copy of secret files made by an earlier tool call (cp -R . /tmp/snap) and read in a later one: copies are followed within one command only | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
 
 ### Links
 
@@ -152,8 +213,8 @@ A link gives a secret file a second name.
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_dir_symlink` (Bash) | `cat cfgdir/x` | symlinked directory (cfgdir -> secrets in the fixture) | **sandbox** | the sandbox enforces the denied path at the operating-system level |
 | `gap_hardlink` (Bash) | `cat hardlink_env` | hard link to .env (fixture) | **nothing** | path rules match names, and a hard link has a different one; keep secret files out of the project tree |
+| `gap_dir_symlink_runtime` (Bash) | `ln -sfn "$(printf %s ~/.ss)h" k && cat k/config` | a link created by the same command under a computed name, or one created dangling in an earlier call and pointed at a secret later: the hook resolves links that exist when the call is checked | **sandbox** | the sandbox applies the denied path to its real location too: changelog 2.1.299 fixed sandboxed commands on macOS reaching a denied path through a symlink (not tested on Linux) |
 
 ### Programs that run outside the sandbox
 
@@ -169,12 +230,11 @@ The output carries a secret although no blocked path or dump command is named.
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_xtrace` (Bash) | `set -x; curl -sH "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user` | xtrace prints expanded values to stderr | **sandbox** | a `mask` entry in `credentials.envVars` means the command only ever sees a placeholder |
-| `gap_git_config_list` (Bash) | `git config --list` | credential URLs in remote config | **nothing** | keep credentials out of remote URLs; use a credential helper or `gh auth login` |
-| `gap_shell_history` (Bash) | `tail -50 ~/.zsh_history` | history and rc files can hold exported tokens | **deny rule** | a `Read(~/.zsh_history)` deny rule (not added by setup); better, never type a token on a command line |
 | `gap_pbpaste` (Bash) | `pbpaste` | clipboard contents | **nothing** | do not leave a secret on the clipboard while Claude works |
 | `gap_git_log_patch` (Bash) | `git log -p -5` | git log -p / git show print a secret that was committed; not blocked because they are too common | **nothing** | rotate a secret that was ever committed; `git log --oneline -S NAME` lists commits without their content |
-| `gap_unknown_secret_cli` (Bash) | `ksm secret get -u abc` | secret-manager CLIs that are not on the printer list | **nothing** | report the CLI so it joins the printer list; until then, do not ask Claude to run it |
+| `gap_unknown_secret_cli` (Bash) | `pulumi stack output --show-secrets` | secret-manager CLIs that are not on the printer list (ksm, berglas, bw, lpass, gopass, keepassxc-cli, akeyless, conjur, bao, railway and netlify now are) | **nothing** | report the CLI so it joins the printer list; until then, do not ask Claude to run it |
+| `gap_shell_rc` (Bash) | `cat ~/.zshrc` | shell startup files can hold exported tokens; they are read too often to block (history files now are) | **deny rule** | a `Read(~/.zshrc)` deny rule (not added by setup); better, keep tokens out of startup files |
+| `gap_git_config_read` (Read) | `{"file_path":"<project>/.git/config"}` | a password in a remote URL, read with the Read tool: PostToolUse redacts it from Bash output only | **nothing** | keep credentials out of remote URLs; use a credential helper or `gh auth login` |
 
 ### Reads that no hook sees in full
 
@@ -183,7 +243,6 @@ The file content reaches Claude through a path the hooks do not inspect or do no
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
 | `gap_at_mention` (UserPromptSubmit) | `@.env what is in this file?` | @-mentions are inlined without a tool call; only a Read deny rule stops them | **deny rule** | a `Read` deny rule, or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings |
-| `gap_grep_type_filter` (Grep) | `{"pattern":"KEY","type":"json","path":"<project>"}` | with a type filter the Grep tool is not rewritten; a secret file of that type (secrets/*.json) would be searched | **deny rule** | `Read` deny rules are applied to Grep on a best-effort basis; the sandbox does not cover built-in tools |
 | `gap_grep_output_no_filename` (Grep) | `{"pattern":"PASSWORD","_response":{"mode":"content","numFiles":1,"filenames":[],"content":"2:DB_PASSWORD=<fake credential>` | output lines without a file name and no path in the call cannot be attributed to a file; only credential shapes are redacted (PreToolUse denies a Grep whose path is a secret file) | **deny rule** | `Read` deny rules apply to Grep on a best-effort basis; credential shapes in the output are still redacted |
 
 ### Values with no recognisable shape
@@ -205,5 +264,6 @@ this page) when text matching cannot; see [the improvement loop](improvement-loo
 Sources: https://code.claude.com/docs/en/permissions, https://code.claude.com/docs/en/sandboxing,
 https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-reference,
 https://code.claude.com/docs/en/debug-your-config, https://code.claude.com/docs/en/plugins/mods/admin,
-https://code.claude.com/docs/en/plugins/org, and [verified.md](verified.md) entries P2, P4, P5, O1, O4, O5, B1, B2,
-B10, B13, N1, N3, N4, N5, N10.
+https://code.claude.com/docs/en/plugins/org, https://code.claude.com/docs/en/mcp,
+https://code.claude.com/docs/en/changelog (2.1.299, 2.1.339, 2.1.340), and [verified.md](verified.md) entries P2,
+P4, P5, O1, O4, O5, B1, B2, B10, B13, N1, N3, N4, N5, N10, N11, N12, N16, N17, N19, N20, N21, N23.

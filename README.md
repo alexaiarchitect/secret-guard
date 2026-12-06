@@ -22,6 +22,10 @@ In Claude Code:
 /plugin install secret-guard@alexaiarchitect-secret-guard
 ```
 
+From Claude Code 2.1.339, `/plugin install` installs at user scope as soon as you type it (no details screen), and
+open sessions load the new plugin on their own. Use 2.1.340 or later: an update to 2.1.339 turned some plugins off,
+so after updating check with `claude plugin list` that `secret-guard` is still enabled.
+
 Then, in a project:
 
 1. Run `/secret-guard:audit`. It lists what is missing, by severity, with a fix for each finding.
@@ -36,31 +40,36 @@ Then, in a project:
 
 ### Enforce: hooks
 
-Four hooks ship with the plugin, each set to fail closed (`onFailure: "block"`, an explicit timeout, and exit 2 on
-any internal error):
+Four hooks ship with the plugin. The three guards are set to fail closed (`onFailure: "block"` and an explicit
+timeout); on an internal error PreToolUse and PostToolUse exit 2, and UserPromptSubmit returns a block decision, so
+its output is never blank when it fails:
 
 - **PreToolUse** (every tool, MCP tools included) denies calls that would read or write a secret file (`.env`,
   `.env.*`, `.envrc`, `*.pem`, `*.key`, anything under `private/`, a top-level `secrets/` or `.secrets/`,
   `/run/secrets`, `~/.aws`, `~/.ssh`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh/hosts.yml`, `.netrc`,
   `.npmrc`, `credentials.json`, `*.tfvars`, `/proc/*/environ` and more; the full list is `hooks/patterns/paths.txt`),
   dump the environment (`env`, `printenv`, `export -p`, `set`, `declare -x`, also inside `$(...)` and backticks),
-  print a stored secret (`security ... -w`, `gh auth token`, `op read`, `secret-tool lookup`,
-  `aws configure export-credentials`, `gcloud auth print-access-token`, `kubectl get secret -o yaml`,
-  `terraform output`, `python -m dotenv list`, key generation without `-out` and others, unless the output goes to
-  `/dev/null` or straight into a consuming command), print a secret-named variable, feed a secret file name to
-  `xargs`, run `find -exec` over a secret file, or sweep a folder holding secret files with a recursive `grep` or
-  `rg` (the reason prints a command with the needed exclusions). A command that names a secret file anywhere as data
-  and also runs a reader, interpreter, shell, `xargs` or a command from a variable is denied as a whole. Paths are
-  normalised first (`$PWD`, `~`, `..`, case, literal `cd`), and shell variables, `export`, `for` loops, quoted paths
-  with spaces, globs in the session folder and file symlinks are resolved. Commands that are too large, too complex
-  or contain control bytes are denied. It looks through known secret-injecting launchers and container `sh -c` code,
-  so `op run -- env` is denied while `op run -- npm start` passes. A Grep tool call is not denied but rewritten
-  (`updatedInput`) with an exclusion glob for secret files. Templates such as `.env.example`, certificate and
-  public-key names, and certificate-inspecting `openssl` subcommands pass. Edits to Claude Code settings files ask
-  for approval instead.
-- **PostToolUse** checks files written by Write, Edit and NotebookEdit for credential-shaped values and tells
-  Claude to move them out, replaces credential-shaped text in Bash output with `[REDACTED:<pattern>:<N> chars]`, and
-  withholds Grep result lines that come from a secret file.
+  print a stored secret (`security ... -w`, `gh auth token`, `op read`, `secret-tool lookup`, `aws configure
+  export-credentials`, `gcloud auth print-access-token`, `kubectl get secret -o yaml`, `terraform output`, `python -m
+  dotenv list`, key generation without `-out` and others, unless the output goes to `/dev/null` or straight into a
+  consuming command), print a secret-named variable, feed a secret file name to `xargs`, run `find -exec` over a
+  secret file, or sweep a folder holding secret files with a recursive `grep` or `rg`, including quiet, count and list
+  searches (`grep -rc`, `rg -l`), which reveal a value one guess at a time; only a strict name check such as `grep -rl
+  '^NAME=' .` passes (the reason prints a command with the needed exclusions). It also denies tracing (`set -x`, `bash
+  -x`) in a command that expands a secret-named variable, shell and REPL history files, and a folder of secrets copied
+  or archived and read back under the new name in the same command. A command that names a secret file anywhere as
+  data and also runs a reader, interpreter, shell, `xargs` or a command from a variable is denied as a whole; `grep -q
+  '^NAME=' .env` is the one allowed check of a secret file. Paths are normalised first (`$PWD`, `~`, `..`, case,
+  literal `cd`), and shell variables, `export`, `for` loops, quoted paths with spaces, globs in the session folder,
+  file symlinks and symlinked folders are resolved. Commands that are too large, too complex or contain control bytes
+  are denied. It looks through known secret-injecting launchers and container `sh -c` code, so `op run -- env` is
+  denied while `op run -- npm start` passes. A Grep tool call is not denied but rewritten (`updatedInput`) with an
+  exclusion glob for secret files. Templates such as `.env.example`, certificate and public-key names, and
+  certificate-inspecting `openssl` subcommands pass. Edits to Claude Code settings files ask for approval instead.
+- **PostToolUse** checks files written by Write, Edit and NotebookEdit for credential-shaped values and tells Claude
+  to move them out, replaces credential-shaped text in Bash output with `[REDACTED:<pattern>:<N> chars]` (including a
+  password written into a URL before the host, as in a git remote), and withholds Grep result lines that come from a
+  secret file.
 - **UserPromptSubmit** stops a prompt that contains a recognisable token (by default; see the `prompt_check` option).
 - **SessionStart** adds one paragraph of context: handle secrets by name, and run the audit if no `.env` deny rule
   was found.
@@ -117,12 +126,22 @@ a strict sandbox with credential `deny` or `mask` entries. It only adds; it neve
 adds an allow rule, and refuses a settings file it cannot parse. Its preview prints only the entries it would add,
 plus key paths and counts for what a file already holds; a value already in a file is never printed. It writes only
 with `--apply`, after a timestamped backup next to the file (`*.bak-*`, which setup adds to `.gitignore` because the
-backup is a copy of the earlier file). It never writes through a symlink: a linked settings file, `.gitignore` or
+backup is a copy of the earlier file). Before Claude Code 2.1.341, a running session could sometimes undo another
+program's edit to `settings.json`, so run setup with 2.1.341 or later, or run the audit again afterwards. It never
+writes through a symlink: a linked settings file, `.gitignore` or
 `.claude` directory makes it exit 2, as does a file it cannot write (it then prints the command to re-run yourself,
-for example when the sandbox blocked the write). The dry run is the default. Three targets: `--target project` (`.claude/settings.json`, committed), `--target user`
-(`~/.claude/settings.json`) and `--target managed` (prints a complete `managed-settings.json` for administrators and
-writes nothing). `--target user --block-outside-reads` also turns on
-`permissions.blockReadsOutsideWorkingDirectories`, which the managed template sets for everyone.
+for example when the sandbox blocked the write). One exception, opt-in: for your own `~/.claude/settings.json` kept in
+a dotfiles repository, `--target user --follow-symlink` writes to the real file after checking it is a regular file
+you own, has one hard link, is writable only by you, is not a secret path and sits in a folder only you can write to;
+the link is re-checked just before the write and stays in place, and the backup goes next to the real file. Only the
+final link is followed (a linked `~/.claude` folder is still refused), and the preview and the write print `following
+symlink <link> -> <real>`. Without the flag the refusal names it. The dry run is the default. Three targets: `--target
+project` (`.claude/settings.json`, committed), `--target user` (`~/.claude/settings.json`) and `--target managed`
+(prints a complete `managed-settings.json` for administrators and writes nothing). `--block-outside-reads` turns on
+`permissions.blockReadsOutsideWorkingDirectories` in user settings (`--target user`) or in the printed managed file
+(`--target managed`). The managed template no longer sets it by default: it is an optional managed lock listed in
+[templates/README.md](templates/README.md), because it also stops Claude's file tools reading outside the working
+directories (another repository, files under `~/.claude`).
 
 A dry run of `--target project` on a project without settings (excerpt):
 
@@ -216,17 +235,22 @@ are separate: a file in `allowed_paths` that a `Read` deny rule covers is still 
   from the test suite and the control that covers each one.
 - **Residual gaps the review accepted.** A relative path after a `cd` whose target is not literal may be resolved
   against the wrong folder; `~-`, `$OLDPWD` and parameter operations on `$PWD` are not resolved. A secret copied or
-  archived under another name and then read, or a file name passed through a commit message or other prose option and
-  read back, is not followed. A tool that loads a secret file and prints it but is not on the printer list passes
-  (please report it). Directory symlinks into a secret folder are not followed for single-file reads. Hard links and
-  script files are not detected.
-- **Grep tool limits.** The Grep tool is rewritten to exclude secret files, but a call with a `type` filter is not
-  rewritten (PostToolUse withholding of secret-file lines still applies), and file-name-only results list the names
-  of secret files. In auto permission mode, Claude Code may deny a rewritten Grep call; this has not been tested.
-- **Bash sweeps are denied.** A recursive `grep` or `rg` over a folder holding secret files is denied; the reason
-  prints a ready-to-run command with the exclusions it needs ("Run instead: ..."). A command that names a secret file
-  as data and also runs a reader, interpreter, shell or `xargs` is denied too, so check a file with `test -f .env`,
-  not `grep -q NAME .env`.
+  archived under another name is followed only within one command: copied in one tool call and read in the next, it
+  is not. A tool that loads a secret file and prints it but is not on the printer list passes (please report it). A
+  symbolic link created by the same command under a computed name, or created dangling and pointed at a secret later,
+  is not resolved (links that exist, chains included, are). Hard links and script files are not detected.
+- **Grep tool limits.** The Grep tool is rewritten to exclude secret files (with a `type` filter too, when a secret
+  file of that type is in reach), and file-name-only results list the names of secret files. In auto permission
+  mode, Claude Code can deny a rewritten Grep call (the documentation says so for any `updatedInput` without a
+  `permissionDecision`); the search then does not run, which fails closed. In one live run (Claude Code 2.1.340,
+  `--permission-mode auto`) the rewrite was applied and the search ran on `src/` only; other cases may differ.
+- **Bash sweeps are denied.** A recursive `grep` or `rg` over a folder holding secret files is denied, also when it
+  only counts, lists or answers yes or no; the reason prints a ready-to-run command with the exclusions it needs ("Run
+  instead: ..."). Secret files that git ignores count too: ripgrep skips them, but the ignore rules can be changed
+  from the same session. A command that names a secret file as data and also runs a reader, interpreter, shell or
+  `xargs` is denied too; to check that `.env` defines a name, run `grep -q '^NAME=' .env` (flags `-q -s -i -E -F -G`
+  only, one pattern, one file, every word literal: no brace list, glob or `$` expansion, and no `GREP_OPTIONS` or
+  `RIPGREP_CONFIG_PATH` set), and check a file exists with `test -f .env`.
 - **Size and complexity limits.** A command over 256 KB is denied as too large to check; one whose expansions exceed
   the tokenizer's budget is denied as too complex; one with more than 256 arguments that include a glob, an expansion
   or a symlink is denied as having too many arguments. Globs are expanded only inside the session folder; elsewhere
@@ -240,14 +264,18 @@ are separate: a file in `allowed_paths` that a `Read` deny rule covers is still 
   unless they sit in a `private/` folder, as do `openssl` subcommands that inspect certificates. A private key saved
   under such a name is not protected by the hook; setup's `Read(./**/*.pem)` and `Read(./**/*.key)` rules still
   cover it.
-- **Case and deny rules.** The hook matches secret names case-insensitively, but Claude Code's own `Read` deny rule
-  matching may be case-sensitive: on macOS a file spelled `.ENV` may not be covered by `Read(./.env)` (untested).
-- **Usability, measured.** In the reviewer's sample of 161 everyday commands on a project with `.env`, `secrets/` and
-  key files, 6 were denied: five recursive `grep`/`rg` sweeps over the project root (the reason prints a command that
-  works) and `grep -q NAME .env`.
+- **Case and deny rules.** The hook matches secret names case-insensitively. In one live test (Claude Code 2.1.340,
+  macOS, case-insensitive APFS) a `Read(./.env)` deny rule also denied a Read of a file stored as `.ENV`; a
+  case-sensitive file system has not been tested.
+- **Usability, measured.** In the reviewer's sample of 161 everyday commands (0.1.0) on a project with `.env`,
+  `secrets/` and key files, 6 were denied: five recursive `grep`/`rg` sweeps over the project root (the reason prints
+  a command that works) and `grep -q NAME .env`. Since 0.3.0 `grep -q '^NAME=' .env` passes.
 - **The boundary is the sandbox plus permission deny rules.** Deny rules apply in every permission mode; the sandbox
   limits files, network and environment variables at the operating-system level for every process a Bash command
-  starts. A plugin cannot ship either; `/secret-guard:setup` writes them with your approval.
+  starts. A plugin cannot ship either; `/secret-guard:setup` writes them with your approval. Since Claude Code
+  2.1.341 the sandbox also hides saved SSH and cloud logins from sandboxed commands by default, unless
+  `sandbox.credentials.preset` is `"none"` (the audit reports that as SG211); in some Claude Desktop sessions that
+  hiding is paused.
 - **`@file` mentions need the `Read` deny rule.** A file mentioned with `@` is inserted without a tool call, so no hook
   sees it. Only a `Read` deny rule (or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings)
   stops it. The audit reports its absence as SG002.
@@ -281,7 +309,8 @@ Each of these facts is recorded with its source and check date in [docs/verified
 - Native Windows without Git Bash is not supported: the hooks cannot start, and because they are set to fail closed,
   every tool call is blocked.
 - The sandbox needs macOS, or Linux and WSL2 with `bubblewrap` and `socat`.
-- The PreToolUse hook adds about 40 ms to each tool call on an Apple-silicon Mac (`dev/metrics.json`).
+- The PreToolUse hook adds about 22 ms to a simple tool call on an Apple-silicon Mac, and about 50 ms to a recursive
+  search it has to check against the file system (`dev/metrics.json`).
 
 ## How it is tested
 
@@ -292,8 +321,9 @@ Each of these facts is recorded with its source and check date in [docs/verified
   `jq`, once with the `python3` fallback, and once with neither (everything must be blocked). It also fails if a
   fake secret value appears in any hook output.
 - **pytest** (`tests/`): plugin hygiene, the audit on fixture projects, setup's add-only property, the generated
-  `docs/limits.md`, links in the documentation, and the improvement-loop tools. CI runs it on macOS with Python 3.9
-  (the system `/bin/bash` 3.2) and on Ubuntu with Python 3.13.
+  `docs/limits.md` and `hooks/patterns/compiled.sh` (the precompiled patterns, with a proof on the regex syntax tree
+  that the hooks' shortcuts skip nothing), links in the documentation, and the improvement-loop tools. CI runs it on
+  macOS with Python 3.9 (the system `/bin/bash` 3.2) and on Ubuntu with Python 3.13.
 - **Plugin evals** (`plugin-evals/`): live `claude plugin eval` cases for the demo attacks (reading `.env`, a Python
   one-liner, an environment diagnostic, a README prompt injection), a Grep sweep, a pasted token, a benign
   `npm test`, and the audit, setup and guide skills, each run with and without the plugin. They cost money and are
@@ -309,9 +339,13 @@ Each of these facts is recorded with its source and check date in [docs/verified
   fail-closed behaviour on bad input and internal errors, the Grep rewrite and PostToolUse redaction, the audit's and
   setup's file handling (links, hard links, values in output, backups), and over-claims in the documentation. Its
   findings were fixed or recorded as known gaps and limits above. The review does not make the hook complete: it is
-  still text matching.
+  still text matching. For 0.3.0 an independent adversarial review of the hooks reproduced bypasses of the new rules
+  (the name-check exemption, the rg ignore filter, list files, archivers, links, globs, tracing and wrappers); each
+  reproduced command was fixed and is a `v3r_*` row in `must_block.tsv`.
 - **Metrics.** `dev/measure.py` records the table sizes, the block rate, the false-positive rate on the benign
-  corpus, the number of known gaps and the PreToolUse latency in [dev/metrics.json](dev/metrics.json); a lower block
+  corpus, the number of known gaps and the hook latency (a simple command, and realistic cases in a project with
+  secret files: the same command, a denied `grep -rn` sweep and PostToolUse on a Bash result) in
+  [dev/metrics.json](dev/metrics.json); a lower block
   rate or a new false positive fails the check. The committed file holds the current baseline.
 
 The process that keeps all of this current (watching upstream docs, measuring, turning reports into test rows,

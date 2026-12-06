@@ -15,11 +15,17 @@ case $SG_LIB in
 */*) SG_LIB=${SG_LIB%/*} ;;
 *) SG_LIB=. ;;
 esac
-# absolute, because the hooks cd into the session directory before checking paths
-SG_LIB=$(cd "$SG_LIB" && pwd -P) || {
-  printf 'secret-guard: cannot locate the hook library; blocking\n' >&2
-  exit 2
-}
+# absolute, because the hooks cd into the session directory before checking paths (Claude Code passes an absolute
+# path, so the subshell runs only when a hook is started by a relative path)
+case $SG_LIB in
+/*) ;;
+*)
+  SG_LIB=$(CDPATH='' cd -P -- "$SG_LIB" && pwd -P) || {
+    printf 'secret-guard: cannot locate the hook library; blocking\n' >&2
+    exit 2
+  }
+  ;;
+esac
 SG_HOOKS=${SG_LIB%/*}
 SG_PATTERNS=$SG_HOOKS/patterns
 
@@ -42,9 +48,17 @@ SG_NONSTR_KEYS=""
 SG_KEYS=()
 SG_VALS=()
 SG_HIT=""
+SG_PATH_FAST=0
+SG_RE_BARE_PATH=""
+SG_RE_BARE_TEXT=""
 
-# Fail closed: exit 2 blocks PreToolUse and UserPromptSubmit and shows the message. Static text only.
+# Fail closed: exit 2 blocks PreToolUse and PostToolUse and shows the message. Static text only (a file path at most).
+# The message is kept in SG_FAIL_MSG for user-prompt-submit.sh, whose EXIT trap turns any failure into a JSON block
+# decision on stdout: a plugin's UserPromptSubmit hook that exits 2 with blank stdout and "No such file" on stderr
+# counts as a non-blocking error, so that hook never relies on exit 2.
+SG_FAIL_MSG=""
 sg_fail() {
+  SG_FAIL_MSG=$1
   printf 'secret-guard: %s\n' "$1" >&2
   exit 2
 }
@@ -61,8 +75,19 @@ sg_pick_parser() {
 }
 
 # Read stdin once. An empty or whitespace-only input is a failure, not an allow.
+# The read builtin takes up to SG_READ_CHUNK bytes without starting a process; a longer input is finished with cat
+# (read takes a byte per system call from a pipe, which is slow for large tool output). read also stops at a NUL byte:
+# the rest is then appended the same way, so a NUL is dropped exactly as $(cat) drops it.
+SG_READ_CHUNK=16384
 sg_read_input() {
-  SG_INPUT=$(cat) || sg_fail "could not read the hook input; blocking"
+  local rc=0 rest
+  LC_ALL=C IFS='' read -r -d '' -n "$SG_READ_CHUNK" SG_INPUT || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    rest=$(cat) || sg_fail "could not read the hook input; blocking"
+    SG_INPUT=$SG_INPUT$rest
+  elif [ "$rc" -ne 1 ]; then
+    sg_fail "could not read the hook input; blocking"
+  fi
   if ! [[ $SG_INPUT =~ [^[:space:]] ]]; then
     sg_fail "the hook input was empty; blocking"
   fi
@@ -91,10 +116,11 @@ def c: gsub("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]"; "");
 def bad: test("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
 def o: gsub("\u0000"; "\n") | c;
 def s: if type == "string" then c else "" end;
+def leaves: if type == "string" then c elif type == "array" or type == "object" then ([.. | strings | c] | join("\n")) elif type == "null" then "" else tostring end;
 if type != "object" then error("hook input is not an object") else . end
 | (if (.tool_response | type) == "object" then .tool_response else {} end) as $r
 | [ .tool_input | if type == "object" then (paths(type == "string") as $p | ($p | map(tostring | c) | join(".")), (getpath($p) | c)) else empty end ] as $kv
-| [ (.hook_event_name | s), (.tool_name | s), (.cwd | s), (.prompt | s),
+| [ (.hook_event_name | s), (.tool_name | s), (.cwd | s), (.prompt | leaves),
     ($r.stdout | if type == "string" then o else "" end), ($r.stderr | if type == "string" then o else "" end),
     (.tool_response | type), (.tool_input | type),
     (if (.tool_input | type) == "object" then (.tool_input.command | type) else "null" end),
@@ -113,6 +139,24 @@ def c(v):
     return CTRL.sub("", v)
 def s(v):
     return c(v) if isinstance(v, str) else ""
+def leaves(v):
+    # a prompt that is not a string (an array or object of text parts) is scanned by its string leaves
+    if isinstance(v, str):
+        return c(v)
+    if isinstance(v, (list, dict)):
+        out = []
+        def walk(x):
+            if isinstance(x, str):
+                out.append(c(x))
+            elif isinstance(x, dict):
+                for y in x.values():
+                    walk(y)
+            elif isinstance(x, list):
+                for y in x:
+                    walk(y)
+        walk(v)
+        return "\n".join(out)
+    return "" if v is None else c(json.dumps(v))
 def o(v):
     return c(v.replace("\x00", "\n")) if isinstance(v, str) else ""
 def jtype(v):
@@ -140,7 +184,7 @@ if isinstance(ti, dict):
     walk(ti, [])
 r = d.get("tool_response")
 ro = r if isinstance(r, dict) else {}
-out = [s(d.get("hook_event_name")), s(d.get("tool_name")), s(d.get("cwd")), s(d.get("prompt")),
+out = [s(d.get("hook_event_name")), s(d.get("tool_name")), s(d.get("cwd")), leaves(d.get("prompt")),
        o(ro.get("stdout")), o(ro.get("stderr")), jtype(r), jtype(ti),
        jtype(ti.get("command")) if isinstance(ti, dict) else "null", " ".join(ctrl),
        " ".join(c(str(k)) for k, x in ti.items() if isinstance(x, (list, dict))) if isinstance(ti, dict) else "",
@@ -204,7 +248,7 @@ sg_parse() {
 # Run checks from the session's working directory, so relative paths and globs resolve as the tool would.
 sg_enter_cwd() {
   if [ -n "$SG_CWD" ] && [ -d "$SG_CWD" ]; then
-    cd "$SG_CWD" || sg_fail "could not enter the session directory; blocking"
+    CDPATH='' cd -- "$SG_CWD" || sg_fail "could not enter the session directory; blocking"
   fi
 }
 
@@ -361,6 +405,14 @@ SG_E='($|[^A-Za-z0-9_])'
 # Escape regex metacharacters in a literal string. Sets SG_ESC.
 sg_re_escape() {
   local t=$1 c out="" i=0 n=${#1}
+  # fast paths: a typical path has no metacharacter but dots
+  case $t in
+  *[!A-Za-z0-9/_.-]*) ;;
+  *)
+    SG_ESC=${t//./\\.}
+    return 0
+    ;;
+  esac
   while [ "$i" -lt "$n" ]; do
     c=${t:i:1}
     case $c in
@@ -375,10 +427,14 @@ sg_re_escape() {
 # %ROOT%: the start of a path at the top of the project or the home folder (secrets/x, ./secrets/x,
 # /project/secrets/x, ~/secrets/x), so a source folder that happens to be called secrets (src/secrets/) is not.
 sg_root_macro() {
-  local r='(^|[^A-Za-z0-9_./-])(\./)?' d
+  local r='(^|[^A-Za-z0-9_./-])(\./)?' d seen=$'\n'
   for d in "${SG_CWD:-}" "${PWD:-}" "${HOME:-}" '~'; do
-    if [ -n "$d" ] && [ "$d" != / ]; then
-      sg_re_escape "${d%/}"
+    d=${d%/}
+    if [ -n "$d" ]; then
+      # the session directory is usually also $PWD: one alternative each
+      case $seen in *$'\n'"$d"$'\n'*) continue ;; esac
+      seen=$seen$d$'\n'
+      sg_re_escape "$d"
       r="$r|^$SG_ESC/"
     fi
   done
@@ -389,7 +445,8 @@ sg_root_macro() {
 sg_read_lines() {
   local line
   SG_LINES=()
-  if [ ! -r "$1" ]; then sg_fail "pattern file ${1##*/} is missing; blocking"; fi
+  if [ ! -e "$1" ]; then sg_fail "pattern file $1 is missing; blocking"; fi
+  if [ ! -f "$1" ] || [ ! -r "$1" ]; then sg_fail "pattern file $1 is not a readable file; blocking"; fi
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     case $line in
@@ -407,29 +464,97 @@ sg_alt() {
   printf -v "$1" '%s' "$cur"
 }
 
-# Build SG_RE_BLOCK_PATH (for path values), SG_RE_BLOCK_TEXT (for code and free text) and SG_RE_ALLOW.
-sg_load_paths() {
-  local line re item
-  SG_RE_BLOCK_PATH=""
-  SG_RE_BLOCK_TEXT=""
-  SG_RE_ALLOW=""
-  SG_RE_FORCE=""
+# Static patterns are precompiled by dev/compile_patterns.py into hooks/patterns/compiled.sh (the same loaders below,
+# run once at build time, with %ROOT% left in place). The hooks trust that file (tests/test_patterns.py checks it is
+# up to date with the .txt sources); only %ROOT% and the plugin options are filled in at run time. Without the file,
+# the loaders read the .txt sources directly (same result, slower).
+SG_COMPILED=0
+sg_load_compiled() {
+  if [ "$SG_COMPILED" -eq 0 ] && [ -z "${SG_NO_COMPILED:-}" ] && [ -f "$SG_PATTERNS/compiled.sh" ]; then
+    # shellcheck source-path=SCRIPTDIR source=../patterns/compiled.sh
+    . "$SG_PATTERNS/compiled.sh" || sg_fail "pattern file $SG_PATTERNS/compiled.sh could not be loaded; blocking"
+    SG_COMPILED=1
+  fi
+  [ "$SG_COMPILED" -eq 1 ]
+}
+
+# paths.txt -> SGC_BLOCK_PATH, SGC_BLOCK_TEXT, SGC_ALLOW, SGC_FORCE, with %ROOT% replaced by $SG_ROOT.
+sg_build_paths() {
+  local line re
+  SGC_BLOCK_PATH=""
+  SGC_BLOCK_TEXT=""
+  SGC_ALLOW=""
+  SGC_FORCE=""
+  SGC_BARE_PATH=""
+  SGC_BARE_TEXT=""
   sg_read_lines "$SG_PATTERNS/paths.txt"
-  sg_root_macro
   for line in ${SG_LINES[@]+"${SG_LINES[@]}"}; do
     re=${line//%B%/$SG_B}
     re=${re//%E%/$SG_E}
-    re=${re//%ROOT%/$SG_ROOT}
+    re=${re//%ROOT%/"$SG_ROOT"}
     case $re in
-    '!'*) sg_alt SG_RE_ALLOW "${re#!}" ;;
-    force:*) sg_alt SG_RE_FORCE "${re#force:}" ;;
-    path:*) sg_alt SG_RE_BLOCK_PATH "${re#path:}" ;;
+    '!'*) sg_alt SGC_ALLOW "${re#!}" ;;
+    force:*) sg_alt SGC_FORCE "${re#force:}" ;;
+    path:*) sg_alt SGC_BLOCK_PATH "${re#path:}" ;;
     *)
-      sg_alt SG_RE_BLOCK_PATH "$re"
-      sg_alt SG_RE_BLOCK_TEXT "$re"
+      sg_alt SGC_BLOCK_PATH "$re"
+      sg_alt SGC_BLOCK_TEXT "$re"
+      ;;
+    esac
+    # lines that need no dot and no slash: the only ones a bare word can match (see sg_path_hit)
+    case $line in
+    '!'* | force:* | *'\.'* | */*) ;;
+    path:*) sg_alt SGC_BARE_PATH "${re#path:}" ;;
+    *)
+      sg_alt SGC_BARE_PATH "$re"
+      sg_alt SGC_BARE_TEXT "$re"
       ;;
     esac
   done
+  return 0
+}
+
+# Join the array named $1 with $SG_ROOT between its parts. Sets SG_JOINED.
+sg_root_join() {
+  local -a parts
+  local i=1
+  eval 'parts=("${'"$1"'[@]}")'
+  SG_JOINED=${parts[0]-}
+  while [ "$i" -lt "${#parts[@]}" ]; do
+    SG_JOINED=$SG_JOINED$SG_ROOT${parts[i]}
+    i=$((i + 1))
+  done
+}
+
+# Build SG_RE_BLOCK_PATH (for path values), SG_RE_BLOCK_TEXT (for code and free text) and SG_RE_ALLOW.
+sg_load_paths() {
+  local item
+  sg_root_macro
+  if sg_load_compiled; then
+    # compiled.sh holds each alternation as the parts around %ROOT% (a ${//} on these long strings is slow in 3.2)
+    sg_root_join SGC_BLOCK_PATH_PARTS
+    SG_RE_BLOCK_PATH=$SG_JOINED
+    sg_root_join SGC_BLOCK_TEXT_PARTS
+    SG_RE_BLOCK_TEXT=$SG_JOINED
+    sg_root_join SGC_ALLOW_PARTS
+    SG_RE_ALLOW=$SG_JOINED
+    sg_root_join SGC_FORCE_PARTS
+    SG_RE_FORCE=$SG_JOINED
+  else
+    sg_build_paths
+    SG_RE_BLOCK_PATH=$SGC_BLOCK_PATH
+    SG_RE_BLOCK_TEXT=$SGC_BLOCK_TEXT
+    SG_RE_ALLOW=$SGC_ALLOW
+    SG_RE_FORCE=$SGC_FORCE
+  fi
+  SG_RE_BARE_PATH=$SGC_BARE_PATH
+  SG_RE_BARE_TEXT=$SGC_BARE_TEXT
+  # plugin options can name anything (a glob without a dot): the fast path is used only without them
+  SG_PATH_FAST=1
+  if [[ ${CLAUDE_PLUGIN_OPTION_EXTRA_BLOCKED_PATHS:-}${CLAUDE_PLUGIN_OPTION_ALLOWED_PATHS:-} =~ [^[:space:]] ]]; then
+    SG_PATH_FAST=0
+  fi
+  SG_EXTRA_GLOBS=()
   sg_split_list "${CLAUDE_PLUGIN_OPTION_EXTRA_BLOCKED_PATHS:-}"
   SG_EXTRA_GLOBS=(${SG_LIST[@]+"${SG_LIST[@]}"})
   for item in ${SG_LIST[@]+"${SG_LIST[@]}"}; do
@@ -445,6 +570,139 @@ sg_load_paths() {
   return 0
 }
 
+# env-dump.txt -> RE_DUMP, RE_PRINTER, RE_CODE, RE_JQCODE, RE_SECRETNAME (see that file for the kinds).
+# A dump or printer regex that starts with ^ and literal text (^gh auth token, ^security , ^python[0-9.]* -m) can only
+# match a command that starts with that text: the text goes into RE_*_PFX (one per line). The others (unanchored,
+# or starting with a group) form RE_*_REST, which is always tried (see sg_cmd_match). A literal character followed by
+# a quantifier is optional, so it is left out; a top-level | means no prefix at all.
+sg_cmd_prefix() {
+  local lit next c i=0 depth=0 br=0
+  SG_PFX=""
+  # a | outside every group and bracket expression: alternatives without the prefix
+  while [ "$i" -lt "${#1}" ]; do
+    c=${1:i:1}
+    i=$((i + 1))
+    if [ "$br" -eq 1 ]; then
+      if [ "$c" = ']' ]; then br=0; fi
+      continue
+    fi
+    case $c in
+    \\) i=$((i + 1)) ;;
+    '[') br=1 ;;
+    '(') depth=$((depth + 1)) ;;
+    ')') depth=$((depth - 1)) ;;
+    '|') if [ "$depth" -eq 0 ]; then return 0; fi ;;
+    esac
+  done
+  if [[ $1 =~ ^\^([A-Za-z0-9_\ :-]+)(.?) ]]; then
+    lit=${BASH_REMATCH[1]}
+    next=${BASH_REMATCH[2]}
+    case $next in
+    '?' | '*' | '+' | '{') lit=${lit%?} ;;
+    esac
+    SG_PFX=$lit
+  fi
+  return 0
+}
+
+sg_build_cmd_patterns() {
+  local line kind re
+  RE_DUMP=""
+  RE_PRINTER=""
+  RE_CODE=""
+  RE_JQCODE=""
+  RE_SECRETNAME=""
+  RE_DUMP_PFX=""
+  RE_DUMP_REST=""
+  RE_PRINTER_PFX=""
+  RE_PRINTER_REST=""
+  sg_read_lines "$SG_PATTERNS/env-dump.txt"
+  for line in ${SG_LINES[@]+"${SG_LINES[@]}"}; do
+    kind=${line%%$'\t'*}
+    re=${line#*$'\t'}
+    case $kind in
+    dump | printer)
+      if [ "$kind" = dump ]; then sg_alt RE_DUMP "$re"; else sg_alt RE_PRINTER "$re"; fi
+      sg_cmd_prefix "$re"
+      if [ -z "$SG_PFX" ] && [ "$kind" = dump ]; then sg_alt RE_DUMP_REST "$re"; fi
+      if [ -z "$SG_PFX" ] && [ "$kind" = printer ]; then sg_alt RE_PRINTER_REST "$re"; fi
+      if [ -n "$SG_PFX" ] && [ "$kind" = dump ]; then
+        case $'\n'"$RE_DUMP_PFX"$'\n' in *$'\n'"$SG_PFX"$'\n'*) ;; *) RE_DUMP_PFX="${RE_DUMP_PFX:+$RE_DUMP_PFX$'\n'}$SG_PFX" ;; esac
+      fi
+      if [ -n "$SG_PFX" ] && [ "$kind" = printer ]; then
+        case $'\n'"$RE_PRINTER_PFX"$'\n' in *$'\n'"$SG_PFX"$'\n'*) ;; *) RE_PRINTER_PFX="${RE_PRINTER_PFX:+$RE_PRINTER_PFX$'\n'}$SG_PFX" ;; esac
+      fi
+      ;;
+    code) sg_alt RE_CODE "$re" ;;
+    jqcode) sg_alt RE_JQCODE "$re" ;;
+    secretname) sg_alt RE_SECRETNAME "$re" ;;
+    esac
+  done
+  return 0
+}
+
+# Does the normalised command $2 ("name arg arg") match the dump (or printer) patterns ($1 = DUMP or PRINTER)?
+# Case-insensitive. The full alternation is tried only when the command starts with one of its literal prefixes.
+sg_cmd_match() {
+  local pfx rest full p
+  if [ "$1" = DUMP ]; then
+    pfx=$RE_DUMP_PFX rest=$RE_DUMP_REST full=$RE_DUMP
+  else
+    pfx=$RE_PRINTER_PFX rest=$RE_PRINTER_REST full=$RE_PRINTER
+  fi
+  local IFS=$'\n'
+  shopt -s nocasematch
+  for p in $pfx; do
+    case $2 in
+    "$p"*)
+      unset IFS
+      sg_match "$full" "$2" i
+      return $?
+      ;;
+    esac
+  done
+  unset IFS
+  shopt -u nocasematch
+  sg_match "$rest" "$2" i
+}
+
+sg_load_cmd_patterns() {
+  if ! sg_load_compiled; then sg_build_cmd_patterns; fi
+  return 0
+}
+
+# sweep-names.txt -> SG_LINES_SWEEP (the globs) and FIND_EXPR (the find expression that lists candidates;
+# case-insensitive: macOS and Windows file systems are).
+sg_build_sweep_names() {
+  local g
+  FIND_EXPR=()
+  sg_read_lines "$SG_PATTERNS/sweep-names.txt"
+  SG_LINES_SWEEP=(${SG_LINES[@]+"${SG_LINES[@]}"})
+  for g in ${SG_LINES[@]+"${SG_LINES[@]}"}; do
+    if [ "${#FIND_EXPR[@]}" -gt 0 ]; then FIND_EXPR[${#FIND_EXPR[@]}]=-o; fi
+    case $g in
+    */)
+      FIND_EXPR[${#FIND_EXPR[@]}]=-ipath
+      FIND_EXPR[${#FIND_EXPR[@]}]="*/${g%/}/*"
+      ;;
+    */*)
+      FIND_EXPR[${#FIND_EXPR[@]}]=-ipath
+      FIND_EXPR[${#FIND_EXPR[@]}]="*/$g"
+      ;;
+    *)
+      FIND_EXPR[${#FIND_EXPR[@]}]=-iname
+      FIND_EXPR[${#FIND_EXPR[@]}]=$g
+      ;;
+    esac
+  done
+  return 0
+}
+
+sg_load_sweep_names() {
+  if ! sg_load_compiled; then sg_build_sweep_names; fi
+  return 0
+}
+
 # Does TEXT name a blocked path? $2 = path (default) or text. Sets SG_HIT to the matched name.
 # Case-insensitive, because macOS and Windows file systems are. Allowed names are set aside first.
 sg_path_hit() {
@@ -454,6 +712,29 @@ sg_path_hit() {
   if [ "${#t}" -gt "$SG_BIG" ]; then
     sg_path_hit_big "$t" "$mode"
     return $?
+  fi
+  # fast path: a word without a dot, a slash or a backslash can only match the few patterns that need neither
+  # (SG_RE_BARE_*: lines of paths.txt with no "\." and no "/"; tests/test_patterns.py proves every other line needs
+  # one). Matching the full alternation costs about a millisecond in bash, most of a simple command's budget.
+  if [ "$SG_PATH_FAST" -eq 1 ]; then
+    case $t in
+    *[./\\]*) ;;
+    *)
+      if [ "$mode" = text ]; then re=$SG_RE_BARE_TEXT; else re=$SG_RE_BARE_PATH; fi
+      shopt -s nocasematch
+      if [ -n "$re" ] && [[ $t =~ $re ]]; then
+        shopt -u nocasematch
+        m=${BASH_REMATCH[0]}
+        m=${m#[!A-Za-z0-9_./~-]}
+        m=${m%[!A-Za-z0-9_./~-]}
+        SG_HIT=${m:0:80}
+        if [ -z "$SG_HIT" ]; then SG_HIT="a secret file"; fi
+        return 0
+      fi
+      shopt -u nocasematch
+      return 1
+      ;;
+    esac
   fi
   t=${t//\\//}
   shopt -s nocasematch
@@ -541,12 +822,15 @@ sg_match() {
 }
 
 # Credential shapes: SG_SHAPE_NAMES / SG_SHAPE_RES (detection, POSIX ERE), SG_SHAPE_RED (redaction regex for jq and
-# Python: the optional third column, else the detection regex), and SG_SHAPES_RE (all of them, for grep -E).
-sg_load_shapes() {
-  local line name re red
+# Python: the optional third column, else the detection regex), SG_SHAPE_SCOPE (all, or redact for a name written
+# redact:NAME: such a shape is redacted from tool output but does not block a prompt or a written file) and
+# SG_SHAPES_RE (the shapes of scope all, for grep -E).
+sg_build_shapes() {
+  local line name re red scope
   SG_SHAPE_NAMES=()
   SG_SHAPE_RES=()
   SG_SHAPE_RED=()
+  SG_SHAPE_SCOPE=()
   SG_SHAPES_RE=""
   sg_read_lines "$SG_PATTERNS/credential-shapes.txt"
   for line in ${SG_LINES[@]+"${SG_LINES[@]}"}; do
@@ -560,29 +844,46 @@ sg_load_shapes() {
       re=${re%%$'\t'*}
       ;;
     esac
+    scope=all
+    case $name in
+    redact:*)
+      scope=redact
+      name=${name#redact:}
+      ;;
+    esac
     SG_SHAPE_NAMES[${#SG_SHAPE_NAMES[@]}]=$name
     SG_SHAPE_RES[${#SG_SHAPE_RES[@]}]=$re
     SG_SHAPE_RED[${#SG_SHAPE_RED[@]}]=$red
-    if [ -n "$SG_SHAPES_RE" ]; then SG_SHAPES_RE="$SG_SHAPES_RE|$re"; else SG_SHAPES_RE=$re; fi
+    SG_SHAPE_SCOPE[${#SG_SHAPE_SCOPE[@]}]=$scope
+    if [ "$scope" = all ]; then
+      if [ -n "$SG_SHAPES_RE" ]; then SG_SHAPES_RE="$SG_SHAPES_RE|$re"; else SG_SHAPES_RE=$re; fi
+    fi
   done
   return 0
 }
 
-# Which credential shapes occur in TEXT? Sets SG_SHAPE_HITS (comma-separated names, each once).
+sg_load_shapes() {
+  if ! sg_load_compiled; then sg_build_shapes; fi
+  return 0
+}
+
+# Which credential shapes occur in TEXT? Sets SG_SHAPE_HITS (comma-separated names, each once). $2 = redact also
+# looks for the redact-only shapes (tool output); the default (prompts, written files) does not.
 # Case-sensitive. The matched values stay in this process and are never printed.
 sg_scan_shapes() {
-  local t=$1 i=0 n=${#SG_SHAPE_RES[@]} names
+  local t=$1 mode=${2:-detect} i=0 n=${#SG_SHAPE_RES[@]} names table=detect
   SG_SHAPE_HITS=""
+  if [ "$mode" = redact ]; then table=redact-detect; fi
   shopt -u nocasematch
   if [ "${#t}" -gt "$SG_BIG" ]; then
-    names=$(printf '%s' "$t" | SG_AWK_SHAPES="$(sg_shape_table detect)" awk 'BEGIN { RS = "\001" }
+    names=$(printf '%s' "$t" | SG_AWK_SHAPES="$(sg_shape_table "$table")" awk 'BEGIN { RS = "\001" }
       { n = split(ENVIRON["SG_AWK_SHAPES"], L, "\n")
         for (k = 1; k <= n; k++) { if (L[k] == "") continue; split(L[k], P, "\t"); if (match($0, P[2])) out = out (out == "" ? "" : ", ") P[1] }
         print out }')
     SG_SHAPE_HITS=$names
   else
     while [ "$i" -lt "$n" ]; do
-      if [[ $t =~ ${SG_SHAPE_RES[i]} ]]; then
+      if { [ "$mode" = redact ] || [ "${SG_SHAPE_SCOPE[i]}" = all ]; } && [[ $t =~ ${SG_SHAPE_RES[i]} ]]; then
         if [ -n "$SG_SHAPE_HITS" ]; then SG_SHAPE_HITS="$SG_SHAPE_HITS, ${SG_SHAPE_NAMES[i]}"; else SG_SHAPE_HITS=${SG_SHAPE_NAMES[i]}; fi
       fi
       i=$((i + 1))
@@ -592,13 +893,14 @@ sg_scan_shapes() {
   return 1
 }
 
-# name<TAB>regex lines for the parsers: $1 = detect (POSIX ERE) or redact (jq/Python regex).
+# name<TAB>regex lines for the parsers: $1 = detect (POSIX ERE, shapes of scope all), redact (jq/Python regex, every
+# shape) or redact-detect (POSIX ERE, every shape).
 sg_shape_table() {
   local i=0 n=${#SG_SHAPE_RES[@]} out=""
   while [ "$i" -lt "$n" ]; do
     if [ "$1" = redact ]; then
       out="$out${SG_SHAPE_NAMES[i]}"$'\t'"${SG_SHAPE_RED[i]}"$'\n'
-    else
+    elif [ "$1" = redact-detect ] || [ "${SG_SHAPE_SCOPE[i]}" = all ]; then
       out="$out${SG_SHAPE_NAMES[i]}"$'\t'"${SG_SHAPE_RES[i]}"$'\n'
     fi
     i=$((i + 1))

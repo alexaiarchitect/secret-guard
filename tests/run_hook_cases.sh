@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Run the hook case tables (tests/hook_cases/*.tsv) through the hooks exactly as Claude Code would: the full hook
-# JSON on stdin, CLAUDE_PLUGIN_ROOT set, cwd = a fixture project with fake secret files.
+# JSON on stdin, CLAUDE_PLUGIN_ROOT set, cwd = a fixture project with fake secret files. The hooks run from a copy
+# of hooks/ made once at the start (a plugin cache holds a copy too), so an edit during a run cannot mix versions.
 #
 # Usage: tests/run_hook_cases.sh [--parser jq|python|none] [--bash /bin/bash] [--table must_block|must_pass|known_gaps]
 #   --parser jq      hide python3 from PATH, so the hooks must use jq
 #   --parser python  hide jq from PATH, so the hooks fall back to python3
-#   --parser none    hide both: every guarded case must be blocked (fail closed)
+#   --parser none    hide both: every guarded case must be blocked (fail closed): exit 2 for PreToolUse and
+#                    PostToolUse, a block decision for UserPromptSubmit (which never relies on exit 2)
 #   (default)        full PATH
 #   --bash PATH      bash binary that runs the hooks (default: /bin/bash, bash 3.2 on macOS)
 # Exit 0 when every row behaves as its table says; otherwise prints the failing ids and exits 1.
@@ -13,7 +15,7 @@
 set -u
 set -f
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+ROOT=$(CDPATH='' cd -P -- "$(dirname "$0")/.." && pwd -P)
 PARSER=default
 HOOK_BASH=/bin/bash
 TABLES="must_block must_pass known_gaps"
@@ -68,7 +70,10 @@ WORK=$(mktemp -d 2>/dev/null || mktemp -d -t sghooks)
 trap 'rm -rf "$WORK"' EXIT
 PROJ=$WORK/proj
 sg_make_project "$PROJ"
-PROJ=$(cd "$PROJ" && pwd -P)
+PROJ=$(CDPATH='' cd -P -- "$PROJ" && pwd -P)
+PLUGIN=$WORK/plugin
+mkdir -p "$PLUGIN"
+cp -R "$ROOT/hooks" "$PLUGIN/hooks"
 
 # Restricted PATH: symlinks to everything on PATH except the hidden parsers.
 RUN_PATH=$PATH
@@ -198,9 +203,9 @@ print(h.get("permissionDecision") or ("block" if o.get("decision") == "block" el
 
 hook_for() {
   case $1 in
-  PreToolUse) echo "$ROOT/hooks/pre-tool-use.sh" ;;
-  PostToolUse) echo "$ROOT/hooks/post-tool-use.sh" ;;
-  UserPromptSubmit) echo "$ROOT/hooks/user-prompt-submit.sh" ;;
+  PreToolUse) echo "$PLUGIN/hooks/pre-tool-use.sh" ;;
+  PostToolUse) echo "$PLUGIN/hooks/post-tool-use.sh" ;;
+  UserPromptSubmit) echo "$PLUGIN/hooks/user-prompt-submit.sh" ;;
   esac
 }
 
@@ -243,13 +248,14 @@ for table in $TABLES; do
   $table/$id: could not build input JSON"
       continue
     }
-    out=$(cd "$PROJ" && printf '%s' "$stdin" | env PATH="$RUN_PATH" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$PROJ" "$HOOK_BASH" "$(hook_for "$event")" 2>"$ERRF")
+    out=$(CDPATH='' cd -- "$PROJ" && printf '%s' "$stdin" | env PATH="$RUN_PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$PROJ" "$HOOK_BASH" "$(hook_for "$event")" 2>"$ERRF")
     rc=$?
     err=$(cat "$ERRF")
     got=$(classify "$out" "$rc")
 
     if [ "$PARSER" = none ]; then
       want="exit2"
+      if [ "$event" = UserPromptSubmit ]; then want=block; fi
     else
       case $table in
       must_pass | known_gaps) want=pass ;;
@@ -274,6 +280,9 @@ for table in $TABLES; do
     *"|$got|"*) ok=1 ;;
     esac
     reason="expected $want, got $got"
+    # the hook's first stderr line says why it failed (the hooks never print values; checked below)
+    first=${err%%$'\n'*}
+    if [ -n "$first" ]; then reason="$reason (stderr: ${first:0:200})"; fi
     if [ "$table" = known_gaps ] && [ "$ok" -eq 0 ] && [ "$PARSER" != none ]; then
       reason="now blocked ($got): move the row to must_block.tsv"
     fi

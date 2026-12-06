@@ -2,22 +2,22 @@
   "schema": "secret-guard.sources-lock/1",
   "observed": {
     "anthropic-enterprise-guide-coding-agents": {
-      "sha256": "9710c6ebf11de28c",
-      "bytes": 734217,
-      "checked": "2026-12-05"
+      "sha256": "260e1475d68e346a",
+      "bytes": 727512,
+      "checked": "2026-12-10"
     },
     "anthropic-how-we-contain-claude": {
       "sha256": "7feec8156116eab9",
-      "bytes": 243868,
-      "checked": "2026-12-05"
+      "bytes": 244419,
+      "checked": "2026-12-10"
     },
     "betterleaks-releases": {
       "newest": {
-        "title": "v2.0.0-rc.17",
-        "updated": "2026-12-04T19:33:12Z",
-        "link": "https://github.com/betterleaks/betterleaks/releases/tag/v2.0.0-rc.17"
+        "title": "v2.0.0-rc.18",
+        "updated": "2026-12-07T20:11:39Z",
+        "link": "https://github.com/betterleaks/betterleaks/releases/tag/v2.0.0-rc.18"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "cisco-skill-scanner-releases": {
       "newest": {
@@ -25,17 +25,17 @@
         "updated": "2026-12-03T10:10:16Z",
         "link": "https://github.com/cisco-ai-defense/skill-scanner/releases/tag/2.3.3"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "claude-code-changelog": {
-      "newest": "2.1.337",
-      "sha256": "b29967a3a1f892ab",
-      "checked": "2026-12-05"
+      "newest": "2.1.341",
+      "sha256": "12b8f0a40772b028",
+      "checked": "2026-12-10"
     },
     "claude-code-security-advisories": {
-      "sha256": "86226b778e9b2427",
-      "bytes": 160996,
-      "checked": "2026-12-05"
+      "sha256": "ea4844d42dec8eeb",
+      "bytes": 161429,
+      "checked": "2026-12-10"
     },
     "docs-debug-your-config": {
       "sha256": "2de4b3c62138de12",
@@ -51,11 +51,11 @@
         "## Check common causes": "d245ab5dcc788e8f",
         "## Related resources": "c88e09f32e449619"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-env-vars": {
-      "sha256": "482711adc8c41c64",
-      "bytes": 195721,
+      "sha256": "9e9e8b8e94eac33a",
+      "bytes": 196463,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Environment variables": "b0db35fd5e4866fb",
@@ -63,17 +63,17 @@
         "### Set variables in your shell": "c5dac24e892f5fb3",
         "### Set variables in settings files": "db06039d7574d2cc",
         "## Precedence": "3ac28f61c43e02d9",
-        "## Variables": "b7ce036e45326e77",
-        "## What the subprocess environment scrub removes": "2bac495eabf99c55",
-        "## Features that need feature-flag fetching": "9a449de450bb1b06",
+        "## Variables": "b628d5ee97a49bfd",
+        "## What the subprocess environment scrub removes": "eeefb9e9a90d8bf4",
+        "## Features that need feature-flag fetching": "11904182fc433792",
         "### First session after an install or upgrade": "de14c65c1eb59d56",
         "## See also": "af4f8e0c435ae72a"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-headless": {
-      "sha256": "eb89fae6700b5d8d",
-      "bytes": 40041,
+      "sha256": "a9acb8799c725a6c",
+      "bytes": 41086,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Run Claude Code programmatically": "dc18d22ddfd1f380",
@@ -84,6 +84,7 @@
         "#### MCP work when a non-interactive run ends": "f6b69363ee86651d",
         "### Stop a run with SIGTERM": "1144f3e515eaa258",
         "### If the working directory is deleted": "22ea5bc3dc9c8c80",
+        "### If a sandboxed command can't find your credentials": "ec127c054d39f14e",
         "## Examples": "9da2aaa181bca00b",
         "### Pipe data through Claude": "808b765f25808bed",
         "### Add Claude to a build script": "8e5364fa9dde70aa",
@@ -102,16 +103,16 @@
         "### Change when a session compacts": "c870246f19f75418",
         "## Next steps": "a45df7f9cff104f6"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-hooks": {
-      "sha256": "1544363fc58186eb",
-      "bytes": 299973,
+      "sha256": "b37ebfb3a09914cb",
+      "bytes": 301891,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Hooks reference": "f577f0fe832afbf4",
         "## Hook lifecycle": "100f02fe1f78a56c",
-        "### How a hook resolves": "8f164dfac3642954",
+        "### How a hook resolves": "944fe53b660cea29",
         "## Configuration": "442fb28f8230c4e4",
         "### Hook locations": "cf557318b7fb5a39",
         "#### Limit HTTP hooks": "4f3a8e5f8c748f1c",
@@ -123,7 +124,7 @@
         "#### How if patterns match Bash commands": "5d874fc7c6c1df78",
         "#### Command hook fields": "1fc3a5cd2172214f",
         "##### Exec form and shell form": "6548d9d371bca072",
-        "#### HTTP hook fields": "4c4fc09ac88ec784",
+        "#### HTTP hook fields": "00a342a3e3b28b49",
         "#### MCP tool hook fields": "6aca3f03e8876ddd",
         "##### How the tool's result is read": "a496bbcb161519b7",
         "##### When the server is still connecting": "1641d0b8c27f93fb",
@@ -135,10 +136,10 @@
         "### The /hooks menu": "22ff300a6712a933",
         "### Disable or remove hooks": "a4b2d45614acc2e6",
         "## Hook input and output": "c19cf79add517952",
-        "### Common input fields": "b293d30724b2f1fc",
+        "### Common input fields": "8f0c899106319fb1",
         "### Exit code output": "4758e707a3e9731c",
         "#### Exit code 0": "f6b86aa5eb19da4b",
-        "#### Exit code 2": "74617ba968b3a8c0",
+        "#### Exit code 2": "d722212ea7360cf2",
         "#### Other exit codes": "591e509404465e13",
         "#### Timeouts": "3caf532335f7431b",
         "#### Hooks that start a background process": "459fd883f868abc0",
@@ -232,7 +233,7 @@
         "#### TaskCompleted decision control": "68ea7c6bc696fcc6",
         "### Stop": "a6c00c108f861d9a",
         "#### Stop input": "ad64c18029618def",
-        "#### Stop decision control": "3519f47bd028fb6b",
+        "#### Stop decision control": "d3cb75709548aaf5",
         "### StopFailure": "d4ccb8c4e306f813",
         "#### StopFailure input": "f3e9b2b55832e25c",
         "### TeammateIdle": "b934aee7d323ad88",
@@ -259,7 +260,7 @@
         "#### PreCompact output": "1b7ba9da26899203",
         "### PostCompact": "5bc5a3dbf51183f0",
         "#### PostCompact input": "1bd869a25052f50f",
-        "### PreModelSwitch": "580baf0f91d617f9",
+        "### PreModelSwitch": "09088151f8f5fddb",
         "#### PreModelSwitch input": "ebf04a5ec8bbe6b7",
         "#### PreModelSwitch decision control": "07a83b7ed39bbfaf",
         "#### PreModelSwitch timeouts and other exit codes": "d3a7a85b84a34d0c",
@@ -271,7 +272,7 @@
         "### Elicitation": "418511e1e1393bb4",
         "#### Elicitation input": "90107492616a1dda",
         "#### Elicitation output": "40de30b64753285b",
-        "#### Other ways to decline an elicitation": "f74709cc689a5058",
+        "#### Other ways to decline an elicitation": "46ca64d0a790dd36",
         "#### Answer a form request from a script": "a51a6547ffb450e3",
         "### ElicitationResult": "5ba2c36376a7f3d1",
         "#### ElicitationResult input": "8cc8db63ab57c4c5",
@@ -297,42 +298,42 @@
         "### Reference scripts by path in PowerShell hooks": "eca97a437d362658",
         "## Debug hooks": "fce891bbe4191a39"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-managed-settings": {
-      "sha256": "26a63e84ddf86618",
-      "bytes": 68905,
+      "sha256": "52253111c4e35386",
+      "bytes": 69100,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Deploy managed settings": "d2131d3c75867b27",
         "## Deploy a managed settings file": "d545ecd0b5b45b15",
         "## Choose a delivery mechanism": "a215f551858a6ef2",
         "### Where and when a policy applies": "a2c8310fe8184e77",
-        "### Where each mechanism stores the policy": "89ecc3f78c69fc14",
+        "### Where each mechanism stores the policy": "d55a8b2475622396",
         "### Split a file-based policy across teams": "1cbef824ea2929f4",
         "## How Claude Code combines managed sources": "17e33e77939f917f",
         "### When an admin document counts as present": "68903783def58ae4",
-        "### Keys read from every admin source": "b5558d2abe12c298",
+        "### Keys read from every admin source": "552f7b08f9e587bc",
         "#### Which managed source supplies login keys": "ec938b49a1d7b195",
-        "### Compose every managed source": "3773d4bf2b665fd1",
+        "### Compose every managed source": "01eede1e23cf3bbe",
         "### Compute the policy with a helper program": "8b9f8eb80096eb82",
         "### Let an embedding host add policy": "299768cf7225e9cb",
         "#### Keep Cowork folder access when only managed rules apply": "0973118f98e173ba",
-        "### What a developer can change": "0b80aec6ac928e85",
+        "### What a developer can change": "51b0c75512dcc8bd",
         "## Check that a policy is in force": "aa500ded95c019a1",
         "### Read the source in /status": "d3703068843f59b2",
         "### Find entries Claude Code dropped": "48b308ba5c0608ed",
         "#### Keys that fail closed": "effa86684e842bc1",
         "#### Invalid values inside sandbox": "b749341c40cb7f9d",
-        "## Keys only a managed source can set": "3bdd9e3ae95b26dc",
+        "## Keys only a managed source can set": "4eaf670c0138746e",
         "## Turn telemetry off for your organization": "a1b538844b9121ea",
         "## See also": "b8a8a81dad9ece6a"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-mcp": {
-      "sha256": "12fb0c9f51c8c6e2",
-      "bytes": 188913,
+      "sha256": "14c9b7ca65042236",
+      "bytes": 189582,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Connect Claude Code to tools via MCP": "afc07701c9a81a34",
@@ -369,14 +370,14 @@
         "#### Retry failed servers yourself": "ca9684d23a493c10",
         "#### How Claude learns that a server failed": "dae24d24f2cfb6a5",
         "### Push messages with channels": "08df45765fc859e2",
-        "### Time limits on MCP tool calls": "875f508d2137c3fe",
-        "### Automatic backgrounding of long tool calls": "7afb3315bb2dd1c7",
+        "### Time limits on MCP tool calls": "427718be80fcfb22",
+        "### Automatic backgrounding of long tool calls": "6c29244edd0b06ca",
         "### MCP tasks that run on the server": "98666f55287e881e",
         "#### Stop an MCP task or get its result": "301571dd3596c2b1",
         "#### Answer a question from an MCP task": "a15a71e88f929ae6",
         "#### Exit, clear, or resume while an MCP task runs": "afc67e099885b0b4",
         "#### What a call needs to become an MCP task": "befc21f0240578da",
-        "#### MCP tasks in VS Code and the desktop app": "c80ca24f7bc7aa7b",
+        "#### MCP tasks in VS Code and the desktop app": "c9f38f403bf5a3f0",
         "#### MCP tasks in cloud sessions and claude.ai chats": "8b0ee0b5116aec14",
         "#### Answer an MCP task's question in the cloud": "10a3f103e8d62773",
         "#### Check or stop an MCP task in the cloud": "a8b4d6a3cb83cd31",
@@ -388,7 +389,7 @@
         "#### Answer the call with a task": "858ca469e51e4ab5",
         "#### Report status, results, and questions": "1da91f6047381b9e",
         "#### Choose a time to live and a poll interval": "bca0696be5f14f1a",
-        "### Plugin-provided MCP servers": "73039909143d292e",
+        "### Plugin-provided MCP servers": "0ca2787d940b09bd",
         "## MCP installation scopes": "83b90004981e440e",
         "### Local scope": "24ede853e39e58cc",
         "### Project scope": "b15f1c0f161ec3c1",
@@ -420,9 +421,12 @@
         "## Use MCP servers from claude.ai": "baa7cb9640881b30",
         "### Add a connector from your terminal": "2cd4a0bbe0d9ac6e",
         "#### Add a connector on a Team or Enterprise plan": "1634dd34da597dca",
-        "#### Messages from claude mcp add --web": "6d51826913cde9c3",
+        "#### Messages from claude mcp add --web": "44b1a2b3c39a6b16",
         "### How connectors reach Claude Code": "d68b7f9970e4eae2",
         "### Organization controls on connector tools": "f37b8b9dc53c9828",
+        "### Send files to a connector": "c1b43c138c6f37b3",
+        "#### File transfer requirements": "e57ded2b7b41df6c",
+        "#### Approve files sent to a connector": "0f38106302927671",
         "### Disable claude.ai connectors": "f69de0e0110fe438",
         "## Use Claude Code as an MCP server": "42c13f5199ca8129",
         "### Read a background command's output as an MCP client": "027dbe0d3a84f8f5",
@@ -442,15 +446,15 @@
         "### Reference MCP resources": "d353854c5b17a2d2",
         "## Use skills from MCP servers": "e9836795e179c0c4",
         "### Find and call MCP skills by name": "c7c2ace639f2549e",
-        "### Approvals for MCP skills": "d325c8475cf8fdce",
+        "### Approvals for MCP skills": "8e96a959121c49fa",
         "#### Set rules for a server's skills": "b0f1ac0614726aad",
-        "### Security scanning for MCP skills": "bf30ec295fe59ec6",
+        "### Security scanning for MCP skills": "f8c5e93174a86942",
         "### MCP skill availability": "8f04471c97befd2a",
-        "#### Where MCP skills are supported": "4638c07e47ceedc8",
+        "#### Where MCP skills are supported": "12a941e6276edf28",
         "### MCP skill limitations": "e5475fec9e8aaa75",
         "### Turn on MCP skills for organizations": "5a01200e00483a59",
-        "#### Restrict MCP skills for organizations": "ea7af539b2510179",
-        "### Troubleshoot MCP skills": "7752df5f37367aa7",
+        "#### Restrict MCP skills for organizations": "e532a46f9ac1bc8c",
+        "### Troubleshoot MCP skills": "cae809beb39078f2",
         "## Scale with MCP tool search": "2b701b067c68f967",
         "### Tool search for MCP server authors": "cef664b3174181ec",
         "#### Change the description length limits": "2c33b0d6e40040c7",
@@ -461,21 +465,21 @@
         "### Exempt a server from deferral": "ffd8f54280e8aadc",
         "### Defer a server's tools": "c93dae99d46549db",
         "## Use MCP prompts as commands": "f73c9d7a94b4edc4",
-        "### Execute MCP prompts": "613a020689ce0087",
+        "### Execute MCP prompts": "8ccd7e400caa0399",
         "## Managed MCP configuration": "1880ccbf1f73af42"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-permissions": {
-      "sha256": "ee93b0e315c00568",
-      "bytes": 94872,
+      "sha256": "070955fbd5d51841",
+      "bytes": 94267,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Configure permissions": "68908f426e6eac8a",
-        "## Permission system": "ab6240bba501a100",
+        "## Permission system": "bc0049c197c77963",
         "### Add a comment when you answer a permission prompt": "7c8edcf8dcc68a08",
         "## Manage permissions": "be9ccff9b54dc75d",
-        "## Permission modes": "af5e63a94a7d0aa6",
+        "## Permission modes": "de4a4691f41d8a13",
         "## Permission rule syntax": "62ef1594f7848db0",
         "### Match all uses of a tool": "c173c56501b8c7b7",
         "#### Allow a file tool outside the working directories": "c8ce6eb7455a6642",
@@ -487,14 +491,14 @@
         "## Tool-specific permission rules": "e3b0c44298fc1c14",
         "### Bash": "4b93d895e09483d9",
         "#### Compound commands": "c92f3a88935c3111",
-        "#### Wrappers": "35e8a8d739fcdc3e",
+        "#### Wrappers": "ab0937ed8ef3747a",
         "#### Exec wrappers and find actions": "5505b147ed661913",
         "#### What a Bash rule doesn't match": "d63ef1b111c0c4f3",
         "#### Read-only commands": "2d686de5af4a5546",
         "#### Redirections": "5810d590d6f1bdc5",
         "### PowerShell": "911786c1fe327df4",
         "### Read and Edit": "000bfeac73d39cf6",
-        "#### What Read and Edit rules cover": "5e880a4a05c7515a",
+        "#### What Read and Edit rules cover": "5bb046a1eb0bb769",
         "#### Write(path), Glob(path), and Grep(path) rules don't match": "23fd72b9bdc26b15",
         "#### How path patterns match": "b6a64c8ac65d69e0",
         "##### Where a pattern anchors": "2f1e25c3db5cd893",
@@ -515,7 +519,7 @@
         "### Precedence among rules, hooks, and mods": "f985d4e31dfd2697",
         "### Hook approvals in plan mode": "a567103a2c3ffb04",
         "## Working directories": "a3267f245eae53bc",
-        "### Block file-tool reads and writes outside the working directories": "50fa018b09506d87",
+        "### Block file-tool reads and writes outside the working directories": "49e2bfae20fa7d44",
         "### Move the session to another directory": "6f9d35d41bb42fa1",
         "### Additional directories grant file access, not configuration": "34f8282d401b4cc5",
         "#### Where output styles, hooks, and local settings load from": "248a964797a8121b",
@@ -528,11 +532,11 @@
         "## Example configurations": "fb3b3ff9ab88f109",
         "## See also": "cfc567016690073d"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-plugin-evals": {
-      "sha256": "e052445f69bc60e0",
-      "bytes": 66483,
+      "sha256": "f8a17594bae42844",
+      "bytes": 66488,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Test plugins with evals": "d99d9bae174f8282",
@@ -573,7 +577,7 @@
         "### case.yaml fields": "8440c28d36df4fba",
         "### Grader frontmatter": "a6bf591188b4bcde",
         "#### What a grader can look at": "5aa7e65f02c7723e",
-        "#### Grader types": "54eb05c9668baf23",
+        "#### Grader types": "2e4b8e8c690085c6",
         "### Mock files": "9b111b556804cd75",
         "#### Regex patterns in expect": "a7344a84194593d6",
         "## Troubleshooting": "94c9a422da67c0a4",
@@ -597,11 +601,11 @@
         "### Runs time out or hit the turn cap": "b5e41be93f1f8c10",
         "## See also": "fc9a6d5796c22039"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-plugins-components": {
-      "sha256": "2737e653458962bf",
-      "bytes": 38334,
+      "sha256": "069e886c0ccaf5c9",
+      "bytes": 39489,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Add components to a plugin": "2189eeaffcd5ac71",
@@ -621,21 +625,22 @@
         "#### Server names, tool names, and reloads": "ed1e6fbbc57c491e",
         "#### Include a packaged MCPB server": "191d6244a8c137d8",
         "### LSP servers": "9c67e02473dd8e00",
+        "#### Configure a slow language server": "c032aa6980e095b4",
         "### Executables": "b7daf1f8968b6f11",
         "### Themes and output styles": "3653159625a486e3",
         "### Channels": "d48ce6019a4ee0cc",
         "### Monitors": "cbfe2422cbdbdfee",
-        "## Ask the user for configuration values": "cd16a5581d6f92cc",
-        "### When the configuration dialog appears": "4a9fd943982fc6c9",
+        "## Ask the user for configuration values": "17934d92b805c791",
+        "### When the configuration dialog appears": "b2bb477e19ae6439",
         "## Reference plugin paths and store data": "3e1f0f7563610864",
         "### Install dependencies into the data directory": "63a3c7bdcf5d1a3b",
         "## Next steps": "3cf5d475bfb15e6b"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-plugins-manifest": {
-      "sha256": "466e3e88ce9fab50",
-      "bytes": 43839,
+      "sha256": "0668555753ba1b04",
+      "bytes": 44270,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Plugin manifest reference": "79b90b4beaa076b3",
@@ -655,7 +660,7 @@
         "### commands": "42efe7085ae58ad4",
         "### hooks": "4069875c8bf007a3",
         "### mcpServers": "22e6664d39b014ab",
-        "### lspServers": "3f0cb38b4955b5f5",
+        "### lspServers": "b831ccbfb629c0e9",
         "### monitors": "ef53930aeb98fa0f",
         "## Path rules": "8d8a8a416ad58b11",
         "### Containment and existence": "fc01d9ce0c8a15b7",
@@ -675,14 +680,14 @@
         "### Metadata precedence": "12f6621812f8ba46",
         "## Next steps": "1b02b9c3627261da"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-plugins-org": {
-      "sha256": "8cc604fde9ae29b5",
-      "bytes": 46546,
+      "sha256": "4c7b33b512e98d00",
+      "bytes": 46793,
       "sections": {
         "(top)": "01a733b4887c0ee9",
-        "# Manage Claude Code plugins for your organization": "893984430b39a74e",
+        "# Manage Claude Code plugins for your organization": "bfbc27261ec194be",
         "## Pre-install and require plugins": "5babe0c1cc03e0a0",
         "### Choose a delivery mechanism": "8bc11afb6cd030dd",
         "#### Which managed source applies on a machine": "116a0a98fa633511",
@@ -692,7 +697,7 @@
         "### Confirm the rollout": "86b525d971e7e17d",
         "## Seed containers and CI": "486a0672326acb8b",
         "## Restrict what users can install": "d897320b46bcec1e",
-        "### Control matrix": "f0ea11b6a8efeadf",
+        "### Control matrix": "0eafd339044cdc92",
         "#### Aliases for the marketplace keys": "85bd97a83540ed03",
         "### Allowlist with strictKnownMarketplaces": "806e099d834d12e7",
         "#### How entries match": "bf8ed8c77a55e89e",
@@ -710,19 +715,19 @@
         "## Audit and review": "559dafbf54412faa",
         "### OpenTelemetry events": "0c3cc51d0aa569ca",
         "### Analytics API": "e585002f3475274a",
-        "## Plan for what managed settings can't enforce": "59bbb3112b149979",
+        "## Plan for what managed settings can't enforce": "19748269cf4fe922",
         "## Troubleshoot policy": "5252f0ecf35b7fb7",
         "## Next steps": "e4067d2248f08bf6"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-sandboxing": {
-      "sha256": "aafa4d8aac8c7a5e",
-      "bytes": 111677,
+      "sha256": "a2011e44956100ae",
+      "bytes": 124016,
       "sections": {
         "(top)": "01a733b4887c0ee9",
-        "# Configure the sandboxed Bash tool": "2cc2e5c0cecbdad3",
-        "## What the sandbox restricts": "8c09b062d45225d5",
+        "# Configure the sandboxed Bash tool": "551b1943d9e566cc",
+        "## What the sandbox restricts": "27d89feac2ab4622",
         "### What runs outside the sandbox": "d7a577355aebb060",
         "## Get started": "ccb5715741f5b875",
         "### Confirm commands run inside the sandbox": "f506a15b575625e0",
@@ -734,21 +739,23 @@
         "#### The unsandboxed retry escape hatch": "9ef280d0f2f3bf45",
         "#### Turn off the retry with strict sandbox mode": "68c52b65c2d91cbf",
         "#### Temporary directories": "da1f54238333964b",
-        "## Configure sandboxing": "79dfce4c7c1930d1",
+        "## Configure sandboxing": "bec66eac7d6b9dac",
         "### Run commands outside the sandbox with excludedCommands": "68b64ccf90ee6f4c",
         "### Disable filesystem isolation": "427de39e50806d66",
-        "#### Which settings can disable it": "98e9d1b89240ab16",
-        "#### What changes when filesystem isolation is off": "7c10cfe92124947c",
-        "### Protect credentials": "db676dbd7a785302",
+        "#### Which settings can disable it": "2ce125d4531cd303",
+        "#### What changes when filesystem isolation is off": "4bece317e2c5c01d",
+        "### Protect credentials": "41e208d811604c5a",
+        "#### Credentials hidden by default": "b7733dd8922f2868",
+        "#### Hidden credentials in Claude Desktop": "f3d622916f519cf4",
+        "#### Add your own credential entries": "05284d68be8e6dbd",
         "### Mask credentials": "4cb9dca25e58782a",
-        "#### Mask environment variables": "3342b35e3538d7e5",
+        "#### Mask environment variables": "dd1afffea87b688a",
         "#### Re-sign AWS requests": "a0dfe26d129693b4",
-        "#### Mask credential files": "6de0bbb5f08c02a6",
+        "#### Mask credential files": "81ee1daf9f6c8d0c",
         "## How sandboxing works": "e3b0c44298fc1c14",
-        "### Filesystem isolation": "422cb50e45a5b2de",
+        "### Filesystem isolation": "b9d81e4253a7c636",
         "### Protected paths": "87022d7fc1614db8",
         "#### When the sandbox deletes HEAD, objects, or refs": "2ffde4f2c6ff6d2c",
-        "#### Denied paths that pass through a symlink": "2a50dbb4bd3aea48",
         "### Network isolation": "2db93265816355c0",
         "#### Hosts outside your allowed domains": "0074d4489575dd92",
         "#### Hostnames that resolve to local addresses": "462e469a3832b8f7",
@@ -757,12 +764,12 @@
         "#### Usernames and passwords in proxy variables": "830d8736e5e1cbe0",
         "### OS-level enforcement": "ea9ad1f20e1ed364",
         "## How sandboxing relates to permissions and permission modes": "95db97a22175ac4d",
-        "### Permission rules": "7d63409f539a4e1d",
+        "### Permission rules": "6ab43ee81b4d27b2",
         "### Permission modes": "40b623dfeca9301b",
         "## Configure the sandbox for your organization": "e2a31b4ca68b31c7",
-        "### Enforce sandboxing with managed settings": "5c615e66b2c04f9c",
-        "### Keep developers from widening the policy": "d72fad4cc8f1595e",
-        "#### Repository settings under an admin-required sandbox": "a3e4978a938ad7e8",
+        "### Enforce sandboxing with managed settings": "4d2520fdc0e2dc4f",
+        "### Keep developers from widening the policy": "f2a7f62f8846b758",
+        "#### Repository settings under an admin-required sandbox": "805edaeecb8ff406",
         "#### Locks that apply without an admin-required sandbox": "818720e5577dfcef",
         "### Custom proxy configuration": "4002cec874831f0d",
         "## Troubleshooting": "36c24355e009883b",
@@ -776,11 +783,14 @@
         "### A git command fails with unable to unlink old": "518ea258621a4d75",
         "### A git command fails with Unable to create '\u2026/index.lock'": "ae2a3c543c9aee9f",
         "### A folder named objects or refs disappears after a command": "047c6f14d6555fa3",
+        "### Writes to an allowed path fail when your home directory is behind a symlink": "55df64eb1ddf275c",
         "### Bubblewrap fails to start inside a container": "8a22e5ee6342084c",
         "### Ubuntu's AppArmor restriction stops bubblewrap": "4c6210987ae69609",
         "### Sandboxed commands fail with bwrap: setting up uid map: Permission denied": "b7b4ad4a8c698161",
         "### 0-byte read-only files appear in your project": "b74aa84965e94d4c",
-        "### git over SSH fails with the sandbox on": "2f96b9e2310713d8",
+        "### git over SSH fails with the sandbox on": "93f0eab81415222b",
+        "### A command says you aren't logged in": "3b33c5041b258b3c",
+        "### A GPG-signed commit fails with No secret key": "4f9b40f42c439867",
         "### A database client or other non-HTTP tool fails to reach an allowed host": "903fd123e69670c7",
         "### A command fails to reach a server on localhost": "f04648bcc65e6302",
         "### An allowed hostname is refused with resolved to a loopback address": "77fd0fa649f60d5d",
@@ -792,11 +802,11 @@
         "### Scope": "00eb94b091c5f9ca",
         "## See also": "029561296ce68588"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-security": {
-      "sha256": "4b003d5d91fc7a8f",
-      "bytes": 15569,
+      "sha256": "6a72764d752d5fb8",
+      "bytes": 15578,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Security": "a9f7fb30ca5934cc",
@@ -810,7 +820,7 @@
         "### Privacy safeguards": "b9614d795bc66171",
         "### Additional safeguards": "121a76b9659fdb7e",
         "## MCP security": "4a1120e4558c1dfe",
-        "## IDE security": "b252e388ef2f974b",
+        "## IDE security": "a6e3f9410a74261a",
         "## Cloud execution security": "9000c98352a0825a",
         "## Security best practices": "e3b0c44298fc1c14",
         "### Working with sensitive code": "2a29e25258dc2660",
@@ -818,11 +828,11 @@
         "### Reporting security issues": "2befe771f3be105c",
         "## Related resources": "87b955054c3c2ce8"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-server-managed-settings": {
-      "sha256": "7917ac17bd1d44ba",
-      "bytes": 58964,
+      "sha256": "809b601d959ff40e",
+      "bytes": 59449,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# Configure server-managed settings": "47bd30bdb514ecfa",
@@ -835,32 +845,32 @@
         "#### Copy a setting into group configurations from a script": "6fc756f92676eb33",
         "### Access control": "aacf3d3dbfc44abb",
         "### Managed-only settings": "ca74017ee38ae6fe",
-        "### Current limitations": "2f95d600f72e74bf",
+        "### Current limitations": "66eda2eaa9668d9d",
         "## Settings delivery": "e3b0c44298fc1c14",
         "### Settings precedence": "be84cdde49820d64",
         "#### When endpoint-managed settings take over": "45468b6849d482ac",
-        "### Per-key exceptions across managed sources": "8a0f53b8fbe44001",
+        "### Per-key exceptions across managed sources": "fd7610335de6feb5",
         "#### When a machine's apiKeyHelper isn't in effect": "fbcc67b63c748a3e",
         "### Fetch and caching behavior": "c08dfbfd6e3fcea5",
         "### Invalid entries in delivered settings": "b2e44a94ed760517",
         "### Enforce fail-closed startup": "ea16d04f192f43b3",
-        "### Security approval dialogs": "1c5b861b3cd0d3b7",
-        "#### Approval memory": "9f9e5af0ada92224",
+        "### Security approval dialogs": "dff312683531f81b",
+        "#### Approval memory": "b455afaec442a8b9",
         "#### Environment variables and the approval dialog": "88fbf9c1e0d163d0",
-        "## Platform availability": "bac1637c13abe6c3",
+        "## Platform availability": "274956df07692712",
         "## Audit logging": "82e1ed5e87e2d867",
-        "## Security considerations": "1538acf595f4cea9",
+        "## Security considerations": "cd5cbf74a753dd2b",
         "## See also": "26f3caf2e002daa3"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "docs-settings-reference": {
-      "sha256": "7986071b12c8af90",
-      "bytes": 474789,
+      "sha256": "3e615bfea3d626b6",
+      "bytes": 484183,
       "sections": {
         "(top)": "01a733b4887c0ee9",
         "# All settings": "1ec9f87af914280f",
-        "## Settings index": "d6714ae5f0113b57",
+        "## Settings index": "a917fe8996fa4e1f",
         "## Model and responses": "9a5e4b9e4c3c2f75",
         "### advisorModel": "49ed4882ccc684bc",
         "### alwaysThinkingEnabled": "88c6f21ae5f830f5",
@@ -900,12 +910,12 @@
         "### permissions.ask": "22eb3598c12e7531",
         "### permissions.deny": "6903a42f3d9db3ad",
         "### permissions.additionalDirectories": "890a35f40ae14223",
-        "### permissions.blockReadsOutsideWorkingDirectories": "81a0a6d22b29354d",
+        "### permissions.blockReadsOutsideWorkingDirectories": "0b5cb21d048183f8",
         "#### Sandboxed commands under the block": "4cc5bf3d8ede3fae",
         "### permissions.blockWritesOutsideWorkingDirectories": "58e5f83d398d187a",
         "#### What the write block refuses and what stays writable": "aa68a5363acadf4b",
         "#### Let one directory through the read or write block": "0bb4b1af02d1fed3",
-        "### permissions.defaultMode": "d7075f304dd781a0",
+        "### permissions.defaultMode": "ef5d08f0cfd6f673",
         "### permissions.denyInsteadOfPrompting": "ec0ec79d35a09ef9",
         "#### What else denyInsteadOfPrompting stops": "31ee72d857a92f60",
         "#### Messages from denyInsteadOfPrompting": "075ac20adb9bb176",
@@ -913,22 +923,22 @@
         "### skipAutoPermissionPrompt": "bb778136ccdd599b",
         "### skipDangerousModePermissionPrompt": "3052bbd87b927679",
         "## Sandbox settings": "ced8c973dd059248",
-        "### sandbox": "b0b2740e3e9104fd",
+        "### sandbox": "3e39869f34e31a58",
         "### sandbox.enabled": "ad97d81b251c9b83",
         "### sandbox.failIfUnavailable": "48bf2d4d1ad50462",
         "### sandbox.autoAllowBashIfSandboxed": "027f08b65f31153e",
-        "### sandbox.excludedCommands": "5f07f9806a7f528f",
+        "### sandbox.excludedCommands": "448bcda346021349",
         "### sandbox.allowUnsandboxedCommands": "1736f9dffa904b8c",
-        "### sandbox.filesystem": "7101ad5079c7d947",
+        "### sandbox.filesystem": "ca45a820fc4e17ec",
         "#### Sandbox path prefixes": "ffc4acbc50c8bdba",
         "##### Where wildcards work in sandbox paths": "daf11db18e637b5b",
         "##### Directory names with brackets, braces, or parentheses": "15196fbdb2113119",
         "### sandbox.filesystem.allowWrite": "4581e1aa8e6fab06",
         "### sandbox.filesystem.denyWrite": "c58c024a6560f462",
-        "### sandbox.filesystem.denyRead": "92a3cb1b22aab50b",
-        "### sandbox.filesystem.allowRead": "c7c84a249ffd2ccd",
-        "### sandbox.filesystem.allowManagedReadPathsOnly": "d0b37b04c589665e",
-        "### sandbox.filesystem.disabled": "3fe398b6249a0386",
+        "### sandbox.filesystem.denyRead": "77ab5c21fb319d12",
+        "### sandbox.filesystem.allowRead": "7700abc795661dc6",
+        "### sandbox.filesystem.allowManagedReadPathsOnly": "6d9af19289e11b20",
+        "### sandbox.filesystem.disabled": "df216a7a7023c905",
         "### sandbox.ignoreViolations": "742acadfbad331fe",
         "### sandbox.enableWeakerNestedSandbox": "2d92a579398fb393",
         "### sandbox.enableWeakerNetworkIsolation": "c662ca83b7e939b5",
@@ -937,17 +947,18 @@
         "### sandbox.ripgrep": "557fd969a413a37a",
         "### sandbox.bwrapPath": "f04acdceb231f933",
         "### sandbox.socatPath": "4630561585148de9",
-        "### sandbox.credentials": "b2037c15eb54690c",
+        "### sandbox.credentials": "194df603ae94e4b2",
         "#### Invalid credential entries in managed settings": "19b6d41619e96a71",
-        "### sandbox.credentials.files": "982ea0a335af37d9",
+        "### sandbox.credentials.preset": "3bc24173270915b1",
+        "### sandbox.credentials.files": "5eecf7be3616db5e",
         "#### Mask fields for files": "dad4dcf69947010b",
-        "### sandbox.credentials.envVars": "650e0f535bfbdaa1",
+        "### sandbox.credentials.envVars": "7e2c8daba03f4b4c",
         "#### Mask fields for environment variables": "6cbd27f67fa349d3",
         "### sandbox.credentials.allowPlaintextInject": "ac5c8c2bdb50d652",
         "### sandbox.credentials.awsPairs": "6a454b14f9a86c95",
         "### sandbox.credentials.sigv4": "46d7d3e5f0f4172e",
         "### sandbox.network": "4beda96efe1c6960",
-        "### sandbox.network.allowUnixSockets": "0e6a12f4cf8b1520",
+        "### sandbox.network.allowUnixSockets": "f5740e85fb9a63ae",
         "### sandbox.network.allowAllUnixSockets": "15afc75d0b296235",
         "### sandbox.network.allowLocalBinding": "c0e07ebb703b1ad6",
         "### sandbox.network.allowMachLookup": "9a6483204f5e3fdc",
@@ -1031,6 +1042,7 @@
         "### allowedHttpHookUrls": "26f5e1210b419127",
         "### allowManagedHooksOnly": "c6ab8e8576c54c61",
         "#### What runs under allowManagedHooksOnly": "ba71858e9d55c9c4",
+        "#### Make force-enabled plugin hooks harder to edit": "6d21293d5cb73afb",
         "### disableAllHooks": "1c310b99fb8c025d",
         "#### Status line and file suggestion gates": "171082b5217fe938",
         "### disableWorkflows": "62e9adbdce93cd7a",
@@ -1050,7 +1062,7 @@
         "### channelsEnabled": "8ebe3f20f8fd628b",
         "### disableCommandPluginSources": "accd8b8871983852",
         "### pluginSuggestionMarketplaces": "dfe1770a9cc6ef6b",
-        "### pluginTrustMessage": "58c027832a8eb76b",
+        "### pluginTrustMessage": "623c08391a0b1ddc",
         "### strictKnownMarketplaces": "e4da4b611a3e9b17",
         "#### Allowed source types": "92584738dd81faa8",
         "#### Owner wildcards": "51fd0a37f4d1cccb",
@@ -1072,9 +1084,10 @@
         "## MCP": "74eefe01f6141386",
         "### allowAllClaudeAiMcps": "532a0817538844d1",
         "### allowClaudeInChromeWithManagedMcp": "11b81f99695463d6",
-        "### allowedMcpServers": "e236fd206207b5c3",
-        "### allowManagedMcpServersOnly": "0c4d1cb1d356d44e",
-        "### deniedMcpServers": "bdb6bbec510efd57",
+        "### allowedMcpServers": "65daddd549925096",
+        "### allowManagedMcpServersOnly": "620b3d3291dcf63e",
+        "### deniedMcpServers": "daa8f90d20cd3245",
+        "### desktopMcpServersListScope": "d1f25ed044d67a3d",
         "### disableDirectMcpSkills": "73c9cfe5e206feeb",
         "### disableClaudeAiConnectors": "79f7138927760670",
         "### disabledMcpjsonServers": "eb4e9f9c63d396db",
@@ -1100,13 +1113,13 @@
         "### disableArtifact": "48d67dd3135c61ec",
         "### disableDeepLinkRegistration": "d8d0fd83d0a8b391",
         "### disableDesktopLocalSessions": "48b8bf6944d1533d",
-        "### disableRemoteControl": "085fe4d9b5f58fdf",
+        "### disableRemoteControl": "a808c7935143e902",
         "### disableRemotePreviewScripts": "ffaa2ca8feee8923",
         "### enableArtifact": "b9bb01a116c9b2c4",
         "### inputNeededNotifEnabled": "5b6a49a9456d1ef4",
         "### preferredNotifChannel": "c9a1794a15fb2fb5",
         "### remote.defaultEnvironmentId": "88633f6100002481",
-        "### remoteControlAtStartup": "ef4b654da1ba8a3c",
+        "### remoteControlAtStartup": "1fd145ffe9bb1f8f",
         "### sshConfigs": "5dd9c1dabb93c947",
         "### sshHostAllowlist": "ef2919346d365842",
         "### sshHostCommands": "04c058ee40a7444c",
@@ -1117,6 +1130,9 @@
         "### apiKeyHelper": "a62bd99d360ecb6e",
         "### awsAuthRefresh": "1a4acf084c53eec8",
         "### awsCredentialExport": "f28c3b4fcfd50e5e",
+        "### customHeadersHelper": "f8b7226760b25f8a",
+        "#### When the customHeadersHelper command reruns": "fb9af87b28882afd",
+        "#### When the customHeadersHelper command fails": "3b6c1e55d09112f4",
         "### enforceAnthropicSignIn": "fd9df4c12a21effb",
         "### forceLoginMethod": "5e0726cde2c021f5",
         "### forceLoginGatewayUrl": "6774528a1c160ef8",
@@ -1148,7 +1164,7 @@
         "### disableSideloadFlags": "514a9a11fef2fe7c",
         "### disableWindowsBashCommandSplit": "460f1eba9bf8b18d",
         "### forceRemoteSettingsRefresh": "49731e72fbd2e8d3",
-        "### managedSourcesBehavior": "f23d13e0f7f21433",
+        "### managedSourcesBehavior": "dd8628f1bac437cb",
         "### parentSettingsBehavior": "c67bd1f5c7bace98",
         "### policyHelper": "93d12e304dfc3239",
         "#### Write the helper output": "252b2dc0d212ee8f",
@@ -1161,7 +1177,7 @@
         "## Global config settings": "0d39ff1f421c5ec4",
         "### autoConnectIde": "b3f493c7220f035c",
         "### autoInstallIdeExtension": "20023865b8bd1161",
-        "### claudeInChromeDefaultEnabled": "aff441f0cef75090",
+        "### claudeInChromeDefaultEnabled": "8a6d9305e91f5ad2",
         "### copyFullResponse": "eb3178d9ba46229c",
         "### copyOnSelect": "40e4901c341cc633",
         "### defaultToAgentsView": "ca44610e6847f0c2",
@@ -1173,7 +1189,7 @@
         "### teammateDefaultModel": "ba852369017ee863",
         "## See also": "91047fdff52cb784"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "gitleaks-releases": {
       "newest": {
@@ -1181,7 +1197,7 @@
         "updated": "2026-03-21T02:20:30Z",
         "link": "https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "nvidia-skillspector-releases": {
       "newest": {
@@ -1189,30 +1205,30 @@
         "updated": "2026-12-04T10:23:39Z",
         "link": "https://github.com/NVIDIA/SkillSpector/releases/tag/v2.13.9"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "owasp-ast10-checklist": {
       "sha256": "ece3f07ccea75403",
       "bytes": 30928,
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "owasp-ast10-commits": {
       "newest": {
-        "title": "Replace whitepaper PDF and cover with updated version",
-        "updated": "2026-08-12T16:27:33Z",
-        "link": "https://github.com/OWASP/www-project-agentic-skills-top-10/commit/d6f7d7d0de314f52a83a85d1828e06ab096e595c"
+        "title": "Update sidebar project version to Version v1",
+        "updated": "2026-12-09T22:43:19Z",
+        "link": "https://github.com/OWASP/www-project-agentic-skills-top-10/commit/d9b2c932b7c632c65a17ab8a2b02c5725fc90e20"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     },
     "owasp-ast10-index": {
-      "sha256": "4867ab970ea48a6d",
-      "bytes": 140424,
-      "checked": "2026-12-05"
+      "sha256": "3ed4a95e014c1e2c",
+      "bytes": 140441,
+      "checked": "2026-12-10"
     },
     "owasp-ast10-scanner-integration": {
-      "sha256": "8dad55badc934559",
-      "bytes": 132215,
-      "checked": "2026-12-05"
+      "sha256": "c25581575ba7199e",
+      "bytes": 132188,
+      "checked": "2026-12-10"
     },
     "zizmor-releases": {
       "newest": {
@@ -1220,7 +1236,7 @@
         "updated": "2026-11-22T22:37:39Z",
         "link": "https://github.com/zizmorcore/zizmor/releases/tag/v1.33.1"
       },
-      "checked": "2026-12-05"
+      "checked": "2026-12-10"
     }
   }
 }

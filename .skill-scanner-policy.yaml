@@ -6,14 +6,31 @@
 # Rules for this file:
 # - Prefer `suppressions` (scoped to skills and/or paths) over
 #   `disabled_rules` (which switch a rule off everywhere).
-# - Every suppression gets a `reason` and an `expires` date (YYYY-MM-DD);
-#   after that date it stops applying and the scanner logs a warning.
+# - Every suppression gets a `reason` and, except for the two bytecode
+#   entries, an `expires` date (YYYY-MM-DD); after that date it stops
+#   applying and the scanner logs a warning.
 # - `paths` globs are relative to the skill directory; `*` does not cross
 #   `/`, use `**` for that. When both `skills` and `paths` are given, both
 #   must match.
 # - Suppressed findings still appear in JSON and SARIF (as dismissed).
 
 suppressions:
+  # Local test runs leave __pycache__/*.pyc next to skill scripts; the
+  # bytecode analyzer cannot match caches written by another Python to the
+  # source and reports HIGH/CRITICAL, which blocks the local pre-commit hook.
+  # A clean CI checkout has no .pyc files and plugin-ci fails if bytecode is
+  # committed, so nothing shipped is hidden. Same entries as the plugin-ci
+  # v0.3.0 template.
+  - rule_id: BYTECODE_ANALYSIS_UNAVAILABLE
+    paths: ["**/__pycache__/*.pyc"]
+    reason: "Bytecode caches from local test runs; gitignored, absent from a clean checkout"
+  - rule_id: BYTECODE_SOURCE_MISMATCH
+    paths: ["**/__pycache__/*.pyc"]
+    reason: "Stale bytecode caches from local test runs; gitignored, absent from a clean checkout"
+  - rule_id: PYCACHE_FILES_DETECTED
+    paths: ["**/__pycache__"]
+    reason: "Bytecode cache folders from local test runs; gitignored, absent from a clean checkout"
+    expires: 2027-06-30
   # audit.py runs the plugin's own hooks/selftest.sh through /bin/bash to
   # report whether the guard hook works. Claude itself is only granted
   # Bash(python3 *); widening allowed-tools to satisfy the rule would grant

@@ -1,6 +1,6 @@
 {
   "schema": "secret-guard.sources/1",
-  "updated": "2026-12-05",
+  "updated": "2026-12-10",
   "notes": "Upstream sources secret-guard depends on. Run `python3 dev/check_sources.py` (weekly in CI, see .github/workflows/sources-watch.yml). Tiers: 1 = the Claude Code behaviour the hooks, setup and audit rely on (re-check docs/verified.md when one moves); 2 = scanners and secret-detection rules used in CI; 3 = background reading. `verified` lists the docs/verified.md entries to re-check when the source moves.",
   "sources": [
     {
@@ -8,7 +8,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/hooks.md",
-      "verified": ["P2", "P3", "P4", "P5", "P6", "P10", "O4", "B8", "B9", "B10", "N3", "N10"],
+      "verified": ["P2", "P3", "P4", "P5", "P6", "P10", "O4", "B8", "B9", "B10", "N3", "N10", "N11", "N12"],
       "notes": "hook events, input and output schema, exit codes, onFailure, @file mentions"
     },
     {
@@ -24,7 +24,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/sandboxing.md",
-      "verified": ["O3", "B10", "B11", "B12", "B13", "B15", "B16", "B17"],
+      "verified": ["O3", "B10", "B11", "B12", "B13", "B15", "B16", "B17", "N19", "N23"],
       "notes": "credentials deny and mask, tlsTerminate, scopes that honour mask"
     },
     {
@@ -32,7 +32,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/settings-reference.md",
-      "verified": ["P7", "O3", "O4", "B1", "B7", "B14", "B19", "B20", "B22", "N1", "N2"],
+      "verified": ["P7", "O3", "O4", "B1", "B7", "B14", "B19", "B20", "B22", "N1", "N2", "N22", "N23"],
       "notes": "every settings key; pluginConfigs scope; sandbox keys; allowManagedHooksOnly"
     },
     {
@@ -48,7 +48,7 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/server-managed-settings.md",
-      "verified": ["O3"],
+      "verified": ["O3", "N18"],
       "notes": "plans, approval dialogs for sandbox.credentials and tlsTerminate"
     },
     {
@@ -96,14 +96,15 @@
       "tier": 1,
       "type": "docs-page",
       "url": "https://code.claude.com/docs/en/mcp.md",
-      "verified": ["B18"],
-      "notes": "${VAR} expansion in .mcp.json; credential variables that read as empty (guide reference mcp-config.md)"
+      "verified": ["B18", "N17"],
+      "notes": "${VAR} expansion in .mcp.json; credential variables that read as empty (guide reference mcp-config.md); sending files to a connector (beta)"
     },
     {
       "name": "claude-code-changelog",
       "tier": 1,
       "type": "changelog",
       "url": "https://code.claude.com/docs/en/changelog.md",
+      "verified": ["N11", "N13", "N14", "N15", "N16", "N19", "N22", "N23", "N24", "N25", "N26"],
       "notes": "the delta lists new entries that mention hooks, permissions, sandbox, plugins, settings or credentials"
     },
     {

@@ -149,6 +149,7 @@ def test_symlinked_user_settings_are_refused(dirs):
     for mode in ((), ("--apply",)):
         proc = kit.setup(tmp, "--target", "user", "--home", home, *mode)
         assert proc.returncode == 2 and "symlink" in proc.stderr, proc.stderr
+        assert "--follow-symlink" in proc.stderr
         assert "Traceback" not in proc.stderr
     assert kit.snapshot(tmp) == before
 
@@ -826,8 +827,11 @@ def test_block_outside_reads_is_opt_in_and_only_in_user_and_managed():
     assert key not in cat.project_additions()["permissions"]
     assert key not in cat.user_additions()["permissions"]
     assert cat.user_additions(block_outside_reads=True)["permissions"][key] is True
-    assert cat.managed_settings()["permissions"][key] is True
-    assert key not in json.loads((kit.ROOT / "templates" / "user-settings.json").read_text())["permissions"]
+    # 0.3.0: not in the managed template by default (it changes every developer's reads); opt-in there too
+    assert key not in cat.managed_settings()["permissions"]
+    assert cat.managed_settings(block_outside_reads=True)["permissions"][key] is True
+    for name in ("user-settings.json", "managed-settings.json"):
+        assert key not in json.loads((kit.ROOT / "templates" / name).read_text())["permissions"], name
 
 
 def test_block_outside_reads_user_target(dirs):
@@ -877,12 +881,22 @@ def test_a_non_boolean_block_outside_reads_is_left_with_a_warning(dirs):
     assert "MRK" not in all_output(proc)
 
 
-@pytest.mark.parametrize("target", ["project", "managed"])
-def test_block_outside_reads_is_refused_for_other_targets(dirs, target):
+def test_block_outside_reads_is_refused_for_the_project_target(dirs):
     tmp, _, _ = dirs
     project = kit.materialise("unguarded", tmp)
-    proc = kit.setup(project, "--target", target, "--block-outside-reads")
-    assert proc.returncode == 2 and "--target user only" in proc.stderr
+    proc = kit.setup(project, "--target", "project", "--block-outside-reads")
+    assert proc.returncode == 2 and "--target user or managed only" in proc.stderr
+
+
+def test_block_outside_reads_is_opt_in_for_the_managed_target(dirs):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    plain = kit.setup(project, "--target", "managed")
+    assert plain.returncode == 0 and cat.BLOCK_OUTSIDE_READS not in plain.stdout
+    assert "--block-outside-reads adds it" in plain.stderr
+    added = kit.setup(project, "--target", "managed", "--block-outside-reads")
+    assert added.returncode == 0, added.stderr
+    assert json.loads(added.stdout)["permissions"][cat.BLOCK_OUTSIDE_READS] is True
 
 
 def test_rerun_command_keeps_the_flag(dirs, monkeypatch):
@@ -900,3 +914,187 @@ def test_rerun_command_keeps_the_flag(dirs, monkeypatch):
         block_outside_reads = True
 
     assert "--block-outside-reads --apply" in module.rerun_command(Args, dirs[0])
+
+
+# -- 0.3.0: --follow-symlink (user target only) ------------------------------------------------
+
+
+def _dotfiles_link(tmp, home, text='{"model": "opus"}\n'):
+    real = tmp / "dotfiles" / "claude-settings.json"
+    real.parent.mkdir(exist_ok=True)
+    real.parent.chmod(0o700)
+    real.write_text(text)
+    real.chmod(0o600)
+    (home / ".claude").mkdir(exist_ok=True)
+    link = home / ".claude" / "settings.json"
+    os.symlink(str(real), str(link))
+    return link, real
+
+
+def test_follow_symlink_dry_run_names_the_link_and_writes_nothing(dirs):
+    tmp, home, _ = dirs
+    link, real = _dotfiles_link(tmp, home)
+    before = kit.snapshot(tmp)
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--follow-symlink")
+    assert proc.returncode == 0, proc.stderr
+    assert f"following symlink {link} -> {real.resolve()}" in proc.stdout
+    assert "Dry run: nothing written" in proc.stdout
+    assert kit.snapshot(tmp) == before
+    assert "opus" not in proc.stdout + proc.stderr
+
+
+def test_follow_symlink_apply_writes_the_target_and_keeps_the_link(dirs):
+    tmp, home, _ = dirs
+    link, real = _dotfiles_link(tmp, home)
+    target = real.resolve()
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--follow-symlink", "--apply")
+    assert proc.returncode == 0, proc.stderr
+    assert link.is_symlink() and os.path.realpath(str(link)) == str(target)
+    data = json.loads(target.read_text())
+    assert data["model"] == "opus" and set(cat.HOME_READ_DENY) <= set(data["permissions"]["deny"])
+    backups = sorted(target.parent.glob("claude-settings.json.bak-*"))
+    assert len(backups) == 1 and backups[0].read_text() == '{"model": "opus"}\n'
+    assert not list((home / ".claude").glob("*.bak-*")), "the backup belongs next to the real file"
+    assert f"through the symlink {link}" in proc.stdout
+    again = setup_json(tmp, "--target", "user", "--home", home, "--follow-symlink")
+    assert again["files"][0]["changed"] is False
+    assert again["files"][0]["followed_symlink"] == {"link": str(link), "target": str(target)}
+
+
+@pytest.mark.parametrize("target", ["project", "managed"])
+def test_follow_symlink_is_refused_for_other_targets(dirs, target):
+    tmp, _, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    proc = kit.setup(project, "--target", target, "--follow-symlink")
+    assert proc.returncode == 2 and "--follow-symlink applies to --target user only" in proc.stderr
+
+
+def test_follow_symlink_still_refuses_a_linked_claude_directory(dirs):
+    tmp, home, _ = dirs
+    elsewhere = tmp / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(str(elsewhere), str(home / ".claude"))
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--follow-symlink", "--apply")
+    assert proc.returncode == 2 and "symlink" in proc.stderr
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_follow_symlink_refuses_a_secret_target(dirs):
+    tmp, home, _ = dirs
+    secret = tmp / "dotfiles" / ".env"
+    secret.parent.mkdir()
+    secret.parent.chmod(0o700)
+    secret.write_text("X=1\n")
+    secret.chmod(0o600)
+    (home / ".claude").mkdir()
+    os.symlink(str(secret), str(home / ".claude" / "settings.json"))
+    before = kit.snapshot(tmp)
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--follow-symlink", "--apply")
+    assert proc.returncode == 2 and "secret file" in proc.stderr, proc.stderr
+    assert kit.snapshot(tmp) == before
+
+
+@pytest.mark.parametrize("what", ["file", "parent"])
+def test_follow_symlink_refuses_group_or_other_writable(dirs, what):
+    tmp, home, _ = dirs
+    link, real = _dotfiles_link(tmp, home)
+    if what == "file":
+        real.chmod(0o620)
+    else:
+        real.parent.chmod(0o777)
+    try:
+        before = kit.snapshot(tmp)
+        proc = kit.setup(tmp, "--target", "user", "--home", home, "--follow-symlink", "--apply")
+        assert proc.returncode == 2 and "group or others" in proc.stderr, proc.stderr
+        assert kit.snapshot(tmp) == before
+    finally:
+        real.parent.chmod(0o700)
+
+
+def test_follow_symlink_refuses_a_hard_linked_target(dirs):
+    tmp, home, _ = dirs
+    link, real = _dotfiles_link(tmp, home)
+    os.link(str(real), str(real.parent / "other-name.json"))
+    before = kit.snapshot(tmp)
+    proc = kit.setup(tmp, "--target", "user", "--home", home, "--follow-symlink", "--apply")
+    assert proc.returncode == 2 and "more than one hard link" in proc.stderr
+    assert kit.snapshot(tmp) == before
+
+
+def test_follow_target_refuses_a_file_owned_by_another_user(tmp_path, monkeypatch):
+    from secret_guard import safefs
+
+    link, real = _dotfiles_link(tmp_path, tmp_path)
+    real_lstat = os.lstat
+    planted = str(real.resolve())
+
+    def fake_lstat(path, *a, **kw):
+        st = real_lstat(path, *a, **kw)
+        if str(path) == planted:
+            values = list(st)
+            values[4] = st.st_uid + 4242  # st_uid: a file another account planted
+            return os.stat_result(values)
+        return st
+
+    monkeypatch.setattr(safefs.os, "lstat", fake_lstat)
+    with pytest.raises(safefs.UnsafePath) as err:
+        safefs.check_follow_target(link)
+    assert "another user owns" in err.value.reason
+
+
+def test_follow_target_refuses_a_folder_owned_by_another_user(tmp_path, monkeypatch):
+    from secret_guard import safefs
+
+    link, real = _dotfiles_link(tmp_path, tmp_path)
+    real_stat = os.stat
+    folder = str(real.resolve().parent)
+
+    def fake_stat(path, *a, **kw):
+        st = real_stat(path, *a, **kw)
+        if str(path) == folder:
+            values = list(st)
+            values[4] = st.st_uid + 4242  # st_uid
+            return os.stat_result(values)
+        return st
+
+    monkeypatch.setattr(safefs.os, "stat", fake_stat)
+    with pytest.raises(safefs.UnsafePath) as err:
+        safefs.check_follow_target(link)
+    assert "owned by another user" in err.value.reason
+
+
+def test_follow_target_refuses_a_link_swapped_before_the_write(tmp_path):
+    from secret_guard import safefs
+
+    link, real = _dotfiles_link(tmp_path, tmp_path)
+    target = safefs.check_follow_target(link)
+    other = tmp_path / "dotfiles" / "other.json"
+    other.write_text("{}\n")
+    other.chmod(0o600)
+    swaps = []
+
+    def swap_then_recheck():
+        if not swaps:
+            os.unlink(str(link))
+            os.symlink(str(other), str(link))
+            swaps.append(1)
+        target.recheck()
+
+    with pytest.raises(safefs.UnsafePath) as err:
+        safefs.write_atomic(target.real, '{"new": 1}\n', target.real.parent, before_replace=swap_then_recheck)
+    assert "points somewhere else" in err.value.reason
+    assert real.read_text() == '{"model": "opus"}\n' and other.read_text() == "{}\n"
+    assert sorted(p.name for p in real.parent.iterdir()) == ["claude-settings.json", "other.json"]
+
+
+def test_follow_target_refuses_a_target_replaced_before_the_write(tmp_path):
+    from secret_guard import safefs
+
+    link, real = _dotfiles_link(tmp_path, tmp_path)
+    target = safefs.check_follow_target(link)
+    replacement = real.parent / "replacement"
+    replacement.write_text('{"model": "opus"}\n')
+    os.replace(str(replacement), str(target.real))
+    with pytest.raises(safefs.UnsafePath) as err:
+        target.recheck()
+    assert "was replaced" in err.value.reason

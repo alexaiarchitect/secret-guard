@@ -36,10 +36,13 @@ ${_f16}-DEMO-TAIL==
 -----END RSA ${_pem_kw}-----"
 FAKE_PEMENC_JSON="-----BEGIN RSA ${_pem_kw}-----\\nProc-Type: 4,ENCRYPTED\\nDEK-Info: AES-256-CBC,${_f16}\\nMII${_f16}-${_f16}\\n${_f16}-DEMO-TAIL==\\n-----END RSA ${_pem_kw}-----"
 
+# A local database URL with a password (redacted from output, but must not block a write or a prompt).
+FAKE_DBURL="postgres""://app:dev""pass@db:5432/app"
+
 # A generic password with no credential shape (known gap rows); assembled so scanners see no literal.
 FAKE_GENPW="correct-""horse-""battery-staple"
 
 # The value inside the fixture project's .env files: never allowed to appear in any hook output.
 FAKE_ENV_VALUE="sk_""test_DEMO_ONLY_${_f16}abc123"
 
-FAKE_NAMES="GHP GHPAT AKIA SKANT OPENAI SLACK STRIPE GOOG NPM AWSSECRET GENPW PEMENC PEM"
+FAKE_NAMES="GHP GHPAT AKIA SKANT OPENAI SLACK STRIPE GOOG NPM AWSSECRET GENPW DBURL PEMENC PEM"

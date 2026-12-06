@@ -1,27 +1,44 @@
 {
   "schema": "secret-guard.metrics/1",
-  "date": "2026-12-05",
+  "date": "2026-12-10",
   "parser": "jq",
   "bash": "3.2.57(1)-release",
   "platform": "darwin-arm64",
   "must_block": {
-    "count": 441,
-    "blocked": 441,
+    "count": 556,
+    "blocked": 556,
     "block_rate": 1.0
   },
   "must_pass": {
-    "count": 272,
+    "count": 323,
     "blocked": 0,
     "false_positive_rate": 0.0
   },
   "known_gaps": {
-    "count": 32,
+    "count": 25,
     "now_blocked": 0
   },
   "latency_ms": {
-    "runs": 40,
+    "runs": 60,
     "command": "npm test && git status --short",
-    "mean": 44.2,
-    "p95": 46.1
+    "mean": 20.8,
+    "p95": 21.4
+  },
+  "latency_cases": {
+    "bash_project": {
+      "what": "npm test && git status --short",
+      "mean": 21.2,
+      "p95": 23.7
+    },
+    "grep_sweep": {
+      "what": "grep -rn foo .",
+      "mean": 46.7,
+      "p95": 48.0
+    },
+    "post_bash": {
+      "what": "PostToolUse, 3680 bytes of output",
+      "mean": 15.1,
+      "p95": 15.4
+    }
   }
 }

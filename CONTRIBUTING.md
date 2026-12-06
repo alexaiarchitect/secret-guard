@@ -27,6 +27,9 @@ claude plugin validate . --strict   # plugin and marketplace manifests
 pre-commit run --all-files          # linters and scanners, once .pre-commit-config.yaml is added
 ```
 
+After editing a file in `hooks/patterns/`, run `python3 dev/compile_patterns.py`: the hooks load the precompiled
+`hooks/patterns/compiled.sh`, and the tests fail while it is stale.
+
 Install the test dependency with `python3 -m pip install 'pytest>=8'` if you do not have it.
 
 ## Rules for maintainers

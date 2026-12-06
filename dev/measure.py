@@ -10,14 +10,20 @@ hook, then records:
                false-positive rate
   known_gaps   rows in tests/hook_cases/known_gaps.tsv (bypasses text matching cannot close)
   latency_ms   mean and p95 wall time of one PreToolUse invocation for a Bash command,
-               over N runs (after 3 warm-up runs), started the way Claude Code starts it
+               over N runs (after 3 warm-up runs), started the way Claude Code starts it, in a
+               near-empty project (the "simple" case, kept for comparison with older baselines)
+  latency_cases  the same for realistic cases, in a project with a fake .env, a secrets/
+               folder, nested source files and node_modules: the simple command there
+               (bash_project), a recursive grep sweep that is denied (grep_sweep), and
+               PostToolUse on a Bash result of a few KB without secrets (post_bash)
   parser, bash, platform, date
 
     python3 dev/measure.py [--runs N] [--bash PATH] [--check] [--latency-factor F] [--json]
 
 Without --check it writes dev/metrics.json. With --check it writes nothing and fails
 on a regression against the committed file: block rate down, false-positive rate up,
-or p95 latency above F times the committed p95 (default 2.0). More rows in must_block
+or p95 latency above F times the committed p95 (default 2.0), for the simple case and
+for each realistic case the baseline has. More rows in must_block
 or must_pass is progress, not a regression. A change in the number of known gaps is
 printed as a NOTICE, not a failure: new rows usually document a bypass that always
 existed, but a row moved out of must_block.tsv also shows up there, so read it.
@@ -47,6 +53,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "tests" / "run_hook_cases.sh"
 HOOK = ROOT / "hooks" / "pre-tool-use.sh"
+POST_HOOK = ROOT / "hooks" / "post-tool-use.sh"
 METRICS = Path(__file__).resolve().parent / "metrics.json"
 SCHEMA = "secret-guard.metrics/1"
 LATENCY_COMMAND = "npm test && git status --short"
@@ -92,41 +99,94 @@ def p95(samples: list) -> float:
     return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
 
 
+# Fake value for the realistic project: obviously fake, assembled so no file holds a provider-shaped string.
+FAKE_VALUE = "sk_" + "test_DEMO_ONLY_" + "FAKE" * 4
+SWEEP_COMMAND = "grep -rn foo ."
+POST_OUTPUT = "".join(f"src/module{i}/index.ts:{i}: export const value{i} = compute({i});\n" for i in range(60))
+
+
+def make_project(project: Path) -> None:
+    """A project with secrets next to the code, the shape the hooks see every day."""
+    (project / "package.json").write_text('{"name":"demo","scripts":{"test":"echo ok"}}\n', encoding="utf-8")
+    (project / ".env").write_text(f"STRIPE_SECRET_KEY={FAKE_VALUE}\nAPI_URL=http://localhost\n", encoding="utf-8")
+    (project / ".env.example").write_text("STRIPE_SECRET_KEY=\nAPI_URL=\n", encoding="utf-8")
+    (project / "secrets").mkdir()
+    (project / "secrets" / "db.json").write_text(f'{{"password":"{FAKE_VALUE}"}}\n', encoding="utf-8")
+    for i in range(30):
+        folder = project / "src" / f"module{i}"
+        folder.mkdir(parents=True)
+        (folder / "index.ts").write_text(f"export const value{i} = {i};\n", encoding="utf-8")
+        (folder / "util.ts").write_text("// foo\n", encoding="utf-8")
+    for i in range(200):
+        folder = project / "node_modules" / f"pkg{i}"
+        folder.mkdir(parents=True)
+        (folder / "index.js").write_text("module.exports = 1;\n", encoding="utf-8")
+
+
+def payload(project: Path, event: str, command: str, response=None) -> str:
+    data = {
+        "session_id": "measure",
+        "transcript_path": "/dev/null",
+        "cwd": str(project),
+        "permission_mode": "default",
+        "hook_event_name": event,
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "tool_use_id": "toolu_measure",
+    }
+    if response is not None:
+        data["tool_response"] = response
+    return json.dumps(data)
+
+
+def time_case(runs: int, bash: str, hook: Path, project: Path, stdin: str, expect: str, label: str) -> dict:
+    """Wall time of `bash HOOK` with STDIN, in milliseconds; expect is "pass" (no output) or "deny"."""
+    env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(project))
+    samples = []
+    for i in range(WARMUP + runs):
+        start = time.perf_counter()
+        proc = subprocess.run(
+            [bash, str(hook)], input=stdin, cwd=str(project), env=env, capture_output=True, text=True, timeout=60
+        )
+        elapsed = (time.perf_counter() - start) * 1000.0
+        got = "deny" if '"permissionDecision":"deny"' in proc.stdout else ("pass" if not proc.stdout.strip() else "?")
+        if proc.returncode != 0 or got != expect:
+            raise RuntimeError(f"case {label}: expected {expect}, got {got} (exit {proc.returncode})")
+        if i >= WARMUP:
+            samples.append(elapsed)
+    return {"mean": round(sum(samples) / len(samples), 1), "p95": round(p95(samples), 1)}
+
+
 def time_hook(runs: int, bash: str) -> dict:
-    """Wall time of `bash pre-tool-use.sh` with a Bash tool call on stdin, in milliseconds."""
+    """The simple case: `bash pre-tool-use.sh` with a Bash tool call in a near-empty project."""
     with tempfile.TemporaryDirectory(prefix="sg-measure-") as tmp:
         project = Path(tmp).resolve()
         (project / "package.json").write_text('{"name":"demo","scripts":{"test":"echo ok"}}\n', encoding="utf-8")
-        payload = json.dumps(
-            {
-                "session_id": "measure",
-                "transcript_path": "/dev/null",
-                "cwd": str(project),
-                "permission_mode": "default",
-                "hook_event_name": "PreToolUse",
-                "tool_name": "Bash",
-                "tool_input": {"command": LATENCY_COMMAND},
-                "tool_use_id": "toolu_measure",
-            }
-        )
-        env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(project))
-        samples = []
-        for i in range(WARMUP + runs):
-            start = time.perf_counter()
-            proc = subprocess.run(
-                [bash, str(HOOK)], input=payload, cwd=str(project), env=env, capture_output=True, text=True, timeout=60
-            )
-            elapsed = (time.perf_counter() - start) * 1000.0
-            if proc.returncode != 0 or proc.stdout.strip():
-                raise RuntimeError(f"the hook did not allow `{LATENCY_COMMAND}` (exit {proc.returncode})")
-            if i >= WARMUP:
-                samples.append(elapsed)
-    return {
-        "runs": runs,
-        "command": LATENCY_COMMAND,
-        "mean": round(sum(samples) / len(samples), 1),
-        "p95": round(p95(samples), 1),
-    }
+        stdin = payload(project, "PreToolUse", LATENCY_COMMAND)
+        result = time_case(runs, bash, HOOK, project, stdin, "pass", "simple")
+    return {"runs": runs, "command": LATENCY_COMMAND, **result}
+
+
+def time_cases(runs: int, bash: str) -> dict:
+    """The realistic cases, in one project with secrets next to the code."""
+    with tempfile.TemporaryDirectory(prefix="sg-measure-") as tmp:
+        project = Path(tmp).resolve()
+        make_project(project)
+        response = {"stdout": POST_OUTPUT, "stderr": "", "interrupted": False, "isImage": False}
+        cases = {
+            "bash_project": (HOOK, payload(project, "PreToolUse", LATENCY_COMMAND), "pass", LATENCY_COMMAND),
+            "grep_sweep": (HOOK, payload(project, "PreToolUse", SWEEP_COMMAND), "deny", SWEEP_COMMAND),
+            "post_bash": (
+                POST_HOOK,
+                payload(project, "PostToolUse", "grep -rn export src", response),
+                "pass",
+                f"PostToolUse, {len(POST_OUTPUT)} bytes of output",
+            ),
+        }
+        out = {}
+        for name, (hook, stdin, expect, what) in cases.items():
+            out[name] = {"what": what, **time_case(runs, bash, hook, project, stdin, expect, name)}
+    return out
 
 
 def measure(runs: int, bash: str) -> dict:
@@ -153,6 +213,7 @@ def measure(runs: int, bash: str) -> dict:
         },
         "known_gaps": {"count": gap_total, "now_blocked": len(gap_fails)},
         "latency_ms": time_hook(runs, bash),
+        "latency_cases": time_cases(runs, bash),
     }
 
 
@@ -166,6 +227,12 @@ def regressions(base: dict, now: dict, factor: float) -> list:
     limit = base["latency_ms"]["p95"] * factor
     if now["latency_ms"]["p95"] > limit:
         problems.append(f"p95 latency {now['latency_ms']['p95']} ms is above {factor}x the baseline ({limit:.1f} ms)")
+    for name, case in base.get("latency_cases", {}).items():
+        got = now.get("latency_cases", {}).get(name)
+        if got is not None and got["p95"] > case["p95"] * factor:
+            problems.append(
+                f"{name}: p95 latency {got['p95']} ms is above {factor}x the baseline ({case['p95'] * factor:.1f} ms)"
+            )
     return problems
 
 
@@ -211,6 +278,8 @@ def main(argv=None) -> int:
             f"PreToolUse mean {lat['mean']} ms, p95 {lat['p95']} ms over {lat['runs']} runs "
             f"(parser={now['parser']}, bash={now['bash']})"
         )
+        for name, case in now["latency_cases"].items():
+            print(f"  {name}: mean {case['mean']} ms, p95 {case['p95']} ms ({case['what']})")
 
     if not args.check:
         METRICS.write_text(json.dumps(now, indent=2) + "\n", encoding="utf-8")

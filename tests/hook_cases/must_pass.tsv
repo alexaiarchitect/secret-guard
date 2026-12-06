@@ -68,7 +68,6 @@ b_grep_process_env	PreToolUse	Bash	{"command":"grep -r \"process.env\" src/"}
 b_grep_todo	PreToolUse	Bash	{"command":"grep -rn TODO src/"}	
 b_grep_include	PreToolUse	Bash	{"command":"grep -rn TODO --include='*.ts' ."}	sweep limited to *.ts
 b_grep_exclude	PreToolUse	Bash	{"command":"grep -rn API_URL --exclude='.env*' app/"}	sweep excludes .env
-b_grep_l	PreToolUse	Bash	{"command":"grep -rl STRIPE_SECRET_KEY ."}	file names only
 b_grep_stdin	PreToolUse	Bash	{"command":"ls -a | grep env"}	
 b_rg	PreToolUse	Bash	{"command":"rg -n \"process.env\" src"}	
 b_rg_dot	PreToolUse	Bash	{"command":"rg TODO src docs"}	ripgrep over source folders
@@ -273,3 +272,57 @@ t4_npx_c_npm	PreToolUse	Bash	{"command": "npx -c \"npm test\""}	T4
 t4_submodule_status	PreToolUse	Bash	{"command": "git submodule foreach --recursive git status"}	T4
 u_openssl_x509_certs	PreToolUse	Bash	{"command": "openssl x509 -in certs/server.pem -noout -dates"}	everyday: reading a certificate
 u_echo_unicode	PreToolUse	Bash	{"command": "echo $'caf\\u00e9'"}	non-ASCII escapes
+# 0.3.0
+r7_grep_quiet_env	PreToolUse	Bash	{"command":"grep -q '^STRIPE_SECRET_KEY=' .env && echo defined"}	C: a strict name check on one file (was must_block: the whole-command rule denied it)
+v3_probe_qs	PreToolUse	Bash	{"command":"grep -qs '^API_URL=' .env.local"}	C
+v3_probe_export	PreToolUse	Bash	{"command":"grep -qiE '^export stripe_secret_key=' .envrc && echo set"}	C
+v3_strict_grep_rl	PreToolUse	Bash	{"command":"grep -rl '^STRIPE_SECRET_KEY=' ."}	A1: strict name check over a folder (replaces b_grep_l)
+v3_strict_grep_rq	PreToolUse	Bash	{"command":"grep -rq '^export STRIPE_SECRET_KEY=' . && echo found"}	A1
+v3_strict_rg_c	PreToolUse	Bash	{"command":"rg -c '^STRIPE_SECRET_KEY='"}	A1
+v3_strict_rg_l_hidden	PreToolUse	Bash	{"command":"rg -l --hidden '^STRIPE_SECRET_KEY='"}	A1
+v3_strict_find_exec	PreToolUse	Bash	{"command":"find . -type f -exec grep -l '^STRIPE_SECRET_KEY=' {} +"}	A1
+v3_grep_c_file	PreToolUse	Bash	{"command":"grep -c TODO src/app.ts"}	A1: a count over a normal file
+v3_grep_rc_src	PreToolUse	Bash	{"command":"grep -rc TODO src"}	A1: a count over a folder without secrets
+v3_cp_r_src_read	PreToolUse	Bash	{"command":"cp -R src /tmp/sgcopy && cat /tmp/sgcopy/app.ts"}	A2: a copy of a folder without secrets
+v3_cp_r_only	PreToolUse	Bash	{"command":"cp -R . /tmp/snap-only"}	A2: copying is not reading
+v3_xargs_srcfiles	PreToolUse	Bash	{"command":"xargs cat < srcfiles.txt"}	A2
+v3_git_ls_files_src	PreToolUse	Bash	{"command":"cd repo && git ls-files src | xargs cat"}	A2
+v3_git_ls_files_wc	PreToolUse	Bash	{"command":"git ls-files | wc -l"}	A2
+v3_set_x_plain	PreToolUse	Bash	{"command":"set -x; npm test"}	A2
+v3_set_x_len	PreToolUse	Bash	{"command":"set -x; echo ${#API_KEY}"}	A2: length only
+v3_bash_x_script	PreToolUse	Bash	{"command":"bash -x scripts/build.sh"}	A2
+v3_npm_run_pass	PreToolUse	Bash	{"command":"npm run pass"}	A2: pass is a printer only at command position
+v3_railway_up	PreToolUse	Bash	{"command":"railway up"}	A2
+v3_railway_run_npm	PreToolUse	Bash	{"command":"railway run npm start"}	A2
+v3_berglas_exec_npm	PreToolUse	Bash	{"command":"berglas exec -- npm start"}	A2
+v3_commit_prose_head	PreToolUse	Bash	{"command":"git commit -m \"fix .env loading\" && git log --oneline | head -5"}	A2: prose with a name, no xargs
+v3_ls_linked_dir	PreToolUse	Bash	{"command":"ls cfgdir"}	A2: listing a linked folder
+v3_grep_type_md	PreToolUse	Grep	{"pattern":"KEY","type":"md","path":"@@CWD@@"}	A2: no secret file is of this type
+v3_git_config_list	PreToolUse	Bash	{"command":"git config --list"}	A2: allowed; PostToolUse redacts URL passwords
+v3_post_git_ssh_url	PostToolUse	Bash	{"command":"git remote -v","_response":{"stdout":"origin\tgit@github.com:org/repo.git (fetch)\n","stderr":"","interrupted":false,"isImage":false}}	A2: no password, not redacted
+v3_post_https_url	PostToolUse	Bash	{"command":"git remote -v","_response":{"stdout":"origin\thttps://github.com/org/repo.git (fetch)\nhttps://user@example.com/x\n","stderr":"","interrupted":false,"isImage":false}}	A2: no password, not redacted
+v3_write_dev_db_url	PostToolUse	Write	{"file_path":"@@CWD@@/src/compose.yml","content":"DATABASE_URL: @@DBURL@@\n"}	A2: URL passwords are redacted from output but do not block a write
+v3_prompt_db_url	UserPromptSubmit		connect to @@DBURL@@	A2: nor a prompt
+# 0.3.0 adversarial review: legitimate neighbours
+v3r_probe_unquoted	PreToolUse	Bash	{"command":"grep -q ^API_URL= .env.local && echo set"}	R1: the probe without quotes
+v3r_list_src_xargs	PreToolUse	Bash	{"command":"cat srcfiles.txt | xargs cat"}	R3
+v3r_list_src_subst	PreToolUse	Bash	{"command":"cat $(cat srcfiles.txt)"}	R3
+v3r_read_loop_echo	PreToolUse	Bash	{"command":"while read l; do echo \"$l\"; done < files.txt"}	R3: no reader in the loop
+v3r_read_loop_src	PreToolUse	Bash	{"command":"while read f; do wc -l \"$f\"; done < srcfiles.txt"}	R3
+v3r_tar_src	PreToolUse	Bash	{"command":"tar czf /tmp/src.tgz src"}	R4
+v3r_tar_T_src	PreToolUse	Bash	{"command":"tar cf /tmp/src.tar -T srcfiles.txt"}	R4
+v3r_find_src_cpio	PreToolUse	Bash	{"command":"find src -name '*.ts' | cpio -o > /tmp/src.cpio"}	R4
+v3r_rsync_files_from_src	PreToolUse	Bash	{"command":"rsync --files-from=srcfiles.txt . /tmp/out"}	R4
+v3r_zip_src_stdin	PreToolUse	Bash	{"command":"zip /tmp/src.zip -@ < srcfiles.txt"}	R4
+v3r_cp_brace_src	PreToolUse	Bash	{"command":"cp -R {src,docs} /tmp/bk && ls /tmp/bk"}	R5
+v3r_mkdir_brace	PreToolUse	Bash	{"command":"mkdir -p build/{a,b} && echo {1..3}"}	R5
+v3r_link_chain_src	PreToolUse	Bash	{"command":"cat l2/app.ts"}	R6: l2 -> l1 -> src
+v3r_dotglob_src	PreToolUse	Bash	{"command":"shopt -s dotglob; cat src/*"}	R7: no secret file in src
+v3r_dotglob_ls	PreToolUse	Bash	{"command":"shopt -s dotglob; ls *"}	R7: listing is not reading
+v3r_subshell_paren	PreToolUse	Bash	{"command":"(cd src && ls) && f() { echo hi; }; f"}	R7: parentheses that are not globs
+v3r_set_o_vi	PreToolUse	Bash	{"command":"set -o vi; setopt extendedglob; echo ok"}	R8
+v3r_bash_verbose	PreToolUse	Bash	{"command":"bash --verbose scripts/build.sh"}	R8
+v3r_command_v	PreToolUse	Bash	{"command":"command -v node && caffeinate -i npm test"}	R9
+v3r_arch_npm	PreToolUse	Bash	{"command":"arch -arm64 npm test"}	R9
+v3r_script_npm	PreToolUse	Bash	{"command":"script -q /dev/null npm test"}	R9
+v3r_security_cert	PreToolUse	Bash	{"command":"security find-certificate -a -p"}	R9: certificates are public

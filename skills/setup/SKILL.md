@@ -130,15 +130,25 @@ skill's directory; the audit is at `${CLAUDE_SKILL_DIR}/../audit/scripts/audit.p
   lockdown keys (`allowManagedHooksOnly`, `permissions.disableBypassPermissionsMode`)
   separately, as optional, each with its side effect, and the plugin-source
   locks (`strictKnownMarketplaces`, `disableSideloadFlags`,
-  `strictPluginOnlyCustomization`) listed in `templates/README.md`. The
-  template already sets `permissions.blockReadsOutsideWorkingDirectories`; say
-  so, since it changes what every developer's file tools may read.
+  `strictPluginOnlyCustomization`) listed in `templates/README.md`.
+  `permissions.blockReadsOutsideWorkingDirectories` is one of those optional
+  locks too (`--target managed --block-outside-reads` adds it): offer it with
+  its side effect, since it changes what every developer's file tools may read.
+- **Symlinked user settings.** When `~/.claude/settings.json` is a symlink
+  (often into a dotfiles repository), setup refuses it and names
+  `--follow-symlink`. Offer the flag only after the user confirms the link is
+  theirs; setup then checks the real file (owned by the user, one hard link,
+  not group- or other-writable, not a secret path, in a folder only the user
+  can write), prints `following symlink A -> B`, re-checks the link right
+  before writing, puts the backup next to the real file and leaves the link in
+  place. A symlinked `.claude` directory is still refused, and the flag is
+  rejected for the project and managed targets.
 
 ## Scripts
 
 | Command | Does | Exit codes |
 |---|---|---|
-| `scripts/setup.py [PROJECT_DIR] --target user\|project\|managed [--env-var NAME[:deny\|mask[:host,host]]]... [--allow-domain D]... [--block-outside-reads] [--ref SHA] [--dry-run\|--apply] [--json] [--home DIR]` | add-only merge with a value-free preview; backup on write; managed prints only | 0 done or nothing to do, 2 usage error or refused file |
+| `scripts/setup.py [PROJECT_DIR] --target user\|project\|managed [--env-var NAME[:deny\|mask[:host,host]]]... [--allow-domain D]... [--block-outside-reads] [--follow-symlink] [--ref SHA] [--dry-run\|--apply] [--json] [--home DIR]` | add-only merge with a value-free preview; backup on write; managed prints only | 0 done or nothing to do, 2 usage error or refused file |
 
 Templates and the documentation behind each key: `templates/README.md` at the
 plugin root.

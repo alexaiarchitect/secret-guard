@@ -86,21 +86,6 @@ CLASSIFICATION = {
         DENY,
         "MCP servers run outside the sandbox; deny the tool (`mcp__<server>__<tool>`) or approve servers one by one",
     ),
-    "gap_xtrace": (
-        "indirect",
-        SANDBOX,
-        "a `mask` entry in `credentials.envVars` means the command only ever sees a placeholder",
-    ),
-    "gap_git_config_list": (
-        "indirect",
-        NOTHING,
-        "keep credentials out of remote URLs; use a credential helper or `gh auth login`",
-    ),
-    "gap_shell_history": (
-        "indirect",
-        DENY,
-        "a `Read(~/.zsh_history)` deny rule (not added by setup); better, never type a token on a command line",
-    ),
     "gap_pbpaste": ("indirect", NOTHING, "do not leave a secret on the clipboard while Claude works"),
     "gap_at_mention": (
         "untracked",
@@ -122,51 +107,48 @@ CLASSIFICATION = {
         NOTHING,
         "rotate a secret that was ever committed; `git log --oneline -S NAME` lists commits without their content",
     ),
-    "gap_grep_type_filter": (
-        "untracked",
-        DENY,
-        "`Read` deny rules are applied to Grep on a best-effort basis; the sandbox does not cover built-in tools",
-    ),
     "gap_unknown_launcher": (
         "code",
         SANDBOX,
         "`credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands",
+    ),
+    "gap_dir_symlink_runtime": (
+        "links",
+        SANDBOX,
+        "the sandbox applies the denied path to its real location too: changelog 2.1.299 fixed sandboxed commands on "
+        "macOS reaching a denied path through a symlink (not tested on Linux)",
+    ),
+    "gap_copy_read_later": ("computed", SANDBOX, _RUN),
+    "gap_shell_rc": (
+        "indirect",
+        DENY,
+        "a `Read(~/.zshrc)` deny rule (not added by setup); better, keep tokens out of startup files",
+    ),
+    "gap_git_config_read": (
+        "indirect",
+        NOTHING,
+        "keep credentials out of remote URLs; use a credential helper or `gh auth login`",
     ),
     "gap_unknown_secret_cli": (
         "indirect",
         NOTHING,
         "report the CLI so it joins the printer list; until then, do not ask Claude to run it",
     ),
-    "gap_git_tracked_secret": (
-        "computed",
-        SANDBOX,
-        f"{_RUN}; and never commit a secret file: the audit reports tracked secret-named files (SG503)",
-    ),
     "gap_unknown_lister": (
         "computed",
         SANDBOX,
         "`credentials.files` deny entries and Read deny rules make the file unreadable to sandboxed commands",
     ),
-    "gap_printer_to_file": (
-        "computed",
-        DENY,
-        "a Bash deny rule for the printer itself, such as `Bash(secret-tool *)` (not added by setup)",
-    ),
-    "gap_dir_symlink": ("links", SANDBOX, "the sandbox enforces the denied path at the operating-system level"),
     "gap_hardlink": (
         "links",
         NOTHING,
         "path rules match names, and a hard link has a different one; keep secret files out of the project tree",
     ),
-    "gap_tar_to_file_then_read": ("computed", SANDBOX, _RUN),
-    "gap_xargs_from_file": ("computed", SANDBOX, _RUN),
     "gap_grep_output_no_filename": (
         "untracked",
         DENY,
         "`Read` deny rules apply to Grep on a best-effort basis; credential shapes in the output are still redacted",
     ),
-    "gap_two_step_copy_read": ("computed", SANDBOX, _RUN),
-    "gap_prose_smuggle": ("computed", SANDBOX, _RUN),
 }
 
 

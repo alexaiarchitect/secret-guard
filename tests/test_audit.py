@@ -987,6 +987,7 @@ def _risky_settings(mark) -> dict:
         "awsAuthRefresh": mark(),
         "awsCredentialExport": mark(),
         "gcpAuthRefresh": mark(),
+        "customHeadersHelper": mark(),
         "enabledMcpjsonServers": [mark(), mark()],
     }
 
@@ -1023,8 +1024,12 @@ def test_repository_settings_are_reported_by_name_only(dirs):
     for name in ("ANTHROPIC_BASE_URL", "https_proxy", "NODE_OPTIONS"):
         assert f"`env.{name}`" in found["SG408"]["detail"]
     assert "LOG_LEVEL" not in found["SG408"]["detail"]
-    for key in ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh"):
+    for key in ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "customHeadersHelper"):
         assert f"`{key}`" in found["SG409"]["detail"]
+    assert (
+        "`customHeadersHelper` in .claude/settings.json (documented for user or managed settings only)"
+        in (found["SG409"]["detail"])
+    )
     assert "2 servers in .claude/settings.json" in found["SG410"]["detail"]
     for finding in found.values():
         assert "untrusted-repos.md" in finding["fix"] or finding["id"] not in ("SG407", "SG408", "SG409", "SG410")
@@ -1130,3 +1135,37 @@ def test_sg305_telemetry_content_is_read_only_where_it_is_honoured(dirs, where, 
     if finding:
         assert finding["severity"] == "info"
         assert "OTEL_LOG_TOOL_CONTENT" in finding["detail"] and "OTEL_LOG_USER_PROMPTS" not in finding["detail"]
+
+
+# -- 0.3.0: Claude Code 2.1.341 hides saved logins from sandboxed commands ---------------------------------------
+
+
+@pytest.mark.parametrize("where", ["user", "managed", "project"])
+def test_credentials_preset_none_is_reported(dirs, where):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    settings = {"sandbox": {"credentials": {"preset": "none"}}}
+    if where == "user":
+        (home / ".claude").mkdir()
+        (home / ".claude" / "settings.json").write_text(json.dumps(settings))
+    elif where == "managed":
+        (managed / "managed-settings.json").write_text(json.dumps(settings))
+    else:
+        (project / ".claude" / "settings.json").write_text(json.dumps(settings))
+    _, payload = audit_json(project, home, managed)
+    found = {f["id"]: f for f in payload["findings"]}
+    assert found["SG211"]["severity"] == "low"
+    assert f"{where} settings" in found["SG211"]["detail"]
+    assert ("documented as ignored there" in found["SG211"]["detail"]) == (where == "project")
+    assert "allowRead" in found["SG211"]["fix"]
+
+
+def test_credentials_preset_standard_passes(dirs):
+    tmp, home, managed = dirs
+    project = tmp / "p"
+    (project / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps({"sandbox": {"credentials": {"preset": "standard"}}}))
+    _, payload = audit_json(project, home, managed)
+    assert "SG211" not in ids(payload) and "SG211" in passed(payload)

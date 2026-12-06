@@ -14,7 +14,7 @@ case ${BASH_SOURCE[0]} in
 */*) dir=${BASH_SOURCE[0]%/*} ;;
 *) dir=. ;;
 esac
-dir=$(cd "$dir" && pwd -P) || {
+dir=$(CDPATH='' cd -P -- "$dir" && pwd -P) || {
   echo "secret-guard hook self-test: FAILED (cannot locate the hooks directory)"
   exit 1
 }

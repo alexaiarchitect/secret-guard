@@ -184,6 +184,11 @@ CHECKS = {
         "a sandbox credential entry has a mode other than deny or mask",
         "sandbox credential entries use deny or mask",
     ),
+    "SG211": (
+        "low",
+        '`sandbox.credentials.preset` is `"none"`: sandboxed commands can read saved SSH and cloud logins',
+        "the sandbox's default hiding of saved logins is not turned off",
+    ),
     "SG301": ("medium", "`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is not set", "`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` set"),
     "SG302": (
         "info",
@@ -267,7 +272,17 @@ REDIRECT_ENV_EXACT = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_OPTIONS")
 #: Settings keys that name a command Claude Code runs to obtain credentials (SG409).
 #: https://code.claude.com/docs/en/permissions "What runs before you trust a folder": helper commands such
 #: as `apiKeyHelper` in a repository's settings are used before trust and in `claude -p`.
-CREDENTIAL_HELPER_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh")
+#: `customHeadersHelper` (Claude Code 2.1.341) adds HTTP headers to model requests for a gateway; the settings index
+#: lists it as "User or managed", so a repository's copy should be ignored, but it is reported all the same.
+CREDENTIAL_HELPER_KEYS = (
+    "apiKeyHelper",
+    "awsAuthRefresh",
+    "awsCredentialExport",
+    "gcpAuthRefresh",
+    "customHeadersHelper",
+)
+#: Helper keys the settings index lists as user or managed only (not honoured from project or local settings).
+USER_OR_MANAGED_HELPERS = ("customHeadersHelper",)
 
 UNTRUSTED_REPOS_PAGE = "/secret-guard:guide (untrusted-repos.md)"
 
@@ -586,8 +601,8 @@ class Audit:
                 "refuse paths outside the working directories in every permission mode, so a home credential "
                 "store no deny rule names is refused too. Shell commands are not covered (the sandbox is). "
                 "Needs Claude Code v2.1.257 or later.",
-                f"`{self.setup_cmd} --target user --block-outside-reads`, or the managed template (it sets the "
-                "key for everyone).",
+                f"`{self.setup_cmd} --target user --block-outside-reads`; for everyone, add the key to managed "
+                f"settings (`{self.setup_cmd} --target managed --block-outside-reads`).",
                 "user",
             )
 
@@ -861,9 +876,9 @@ class Audit:
         if missing:
             self.fail(
                 "SG204",
-                "Not protected inside the sandbox: {}. There is no built-in credential list.".format(
-                    ", ".join(missing)
-                ),
+                "Not protected inside the sandbox: {}. Claude Code 2.1.341 hides some of these by default, but not in "
+                'every Desktop session, not with `sandbox.credentials.preset` set to `"none"`, and not before '
+                "2.1.341.".format(", ".join(missing)),
                 f'Add `sandbox.credentials.files` entries such as {{"path": "~/.aws", "mode": "deny"}}. {user_fix}',
                 "user",
             )
@@ -1190,7 +1205,8 @@ class Audit:
         for scope, label in scopes:
             for key in CREDENTIAL_HELPER_KEYS:
                 if key in self.data(scope):
-                    helpers.append(f"`{key}` in {label}")
+                    note = " (documented for user or managed settings only)" if key in USER_OR_MANAGED_HELPERS else ""
+                    helpers.append(f"`{key}` in {label}{note}")
         if helpers:
             self.fail(
                 "SG409",
@@ -1432,6 +1448,28 @@ class Audit:
             )
         else:
             self.ok("SG210", ["managed", "local", "project", "user"])
+        # Claude Code 2.1.341 hides saved logins (~/.ssh, ~/.aws, gcloud, Azure, ...) from sandboxed commands unless
+        # sandbox.credentials.preset is "none"; it honours preset only from user and managed settings (and --settings).
+        none = []
+        for scope in ("managed", "user", "local", "project"):
+            preset = nested(self.data(scope), "sandbox", "credentials", "preset", default=None)
+            if preset == "none":
+                where = f"{scope} settings"
+                if scope in ("local", "project"):
+                    where += " (documented as ignored there)"
+                none.append(where)
+        if none:
+            self.fail(
+                "SG211",
+                'Set to "none" in {}. Since Claude Code 2.1.341 the sandbox hides saved SSH, AWS, Google Cloud, '
+                "Azure and similar logins from sandboxed commands by default; this turns that off for every "
+                "location.".format("; ".join(none)),
+                "Remove it, and re-allow only the one location a command needs with `sandbox.filesystem.allowRead` "
+                "in your user settings.",
+                "user",
+            )
+        else:
+            self.ok("SG211", ["managed", "user"])
 
     def check_unsafe(self) -> None:
         refused = list(self.unsafe)
