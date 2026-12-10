@@ -37,3 +37,10 @@ paths = ['''^tests/fixtures/projects/(unguarded|hardened)/dot-env\.fixture$''']
 [[allowlists]]
 description = "Placeholder password inside a hook case-table row"
 paths = ['''^tests/hook_cases/known_gaps\.tsv$''']
+
+# One case-table row checks that PostToolUse redacts the password in `curl -u user:password` output. The password
+# is the @@GENPW@@ placeholder (the runner substitutes a fake), which gitleaks' curl-auth-user rule still matches.
+[[allowlists]]
+description = "Placeholder curl -u password in a hook case-table row"
+targetRules = ["curl-auth-user"]
+paths = ['''^tests/hook_cases/must_block\.tsv$''']

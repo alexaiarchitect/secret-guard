@@ -28,7 +28,8 @@ hook, then records:
 Without --check it writes dev/metrics.json. With --check it writes nothing and fails
 on a regression against the committed file: block rate down, false-positive rate up,
 or p95 latency above F times the committed p95 (default 2.0), for the simple case and
-for each realistic case the baseline has. More rows in must_block
+for each realistic case the baseline has; and post_big above 1000 ms p95 (scaled by F/2
+when F is above 2, for slow shared runners). More rows in must_block
 or must_pass is progress, not a regression. A change in the number of known gaps is
 printed as a NOTICE, not a failure: new rows usually document a bypass that always
 existed, but a row moved out of must_block.tsv also shows up there, so read it.
@@ -306,10 +307,9 @@ def regressions(base: dict, now: dict, factor: float) -> list:
     if now["latency_ms"]["p95"] > limit:
         problems.append(f"p95 latency {now['latency_ms']['p95']} ms is above {factor}x the baseline ({limit:.1f} ms)")
     big = now.get("latency_cases", {}).get("post_big")
-    if big is not None and big["p95"] > BIG_P95_LIMIT_MS:
-        problems.append(
-            f"post_big: p95 latency {big['p95']} ms is above the absolute limit of {BIG_P95_LIMIT_MS:.0f} ms"
-        )
+    big_limit = BIG_P95_LIMIT_MS * max(1.0, factor / 2.0)
+    if big is not None and big["p95"] > big_limit:
+        problems.append(f"post_big: p95 latency {big['p95']} ms is above the absolute limit of {big_limit:.0f} ms")
     for name, case in base.get("latency_cases", {}).items():
         got = now.get("latency_cases", {}).get(name)
         if got is not None and got["p95"] > case["p95"] * factor:

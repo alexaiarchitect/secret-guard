@@ -14,7 +14,7 @@ cat >/dev/null 2>&1 || true
 case ${CLAUDE_PLUGIN_DATA:-} in
 /?*)
   if [ -d "$CLAUDE_PLUGIN_DATA/taint" ] && [ ! -L "$CLAUDE_PLUGIN_DATA/taint" ]; then
-    find "$CLAUDE_PLUGIN_DATA/taint" -maxdepth 1 -type f -mtime +7 -exec rm -f -- {} + 2>/dev/null || true
+    find "$CLAUDE_PLUGIN_DATA/taint" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
   fi
   ;;
 esac

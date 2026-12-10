@@ -3209,7 +3209,7 @@ script_check() {
 script_scan() {
   local body=$1 line k=0 hit
   if [ -n "${RE_SCRIPT_DUMP:-}" ]; then
-    hit=$(printf '%s\n' "$body" | grep -nE -m 1 -- "$RE_SCRIPT_DUMP" 2>/dev/null) || hit=""
+    hit=$(grep -nE -m 1 -- "$RE_SCRIPT_DUMP" <<<"$body" 2>/dev/null) || hit=""
     if [ -n "$hit" ]; then
       ask "secret-guard: \"$2\" runs $3, which prints the whole environment (line ${hit%%:*}), so secret values would reach Claude. Approve only if the environment holds no secrets; or print just the variable NAMES (env | cut -d= -f1)."
       return 0
