@@ -15,7 +15,12 @@ hook, then records:
   latency_cases  the same for realistic cases, in a project with a fake .env, a secrets/
                folder, nested source files and node_modules: the simple command there
                (bash_project), a recursive grep sweep that is denied (grep_sweep), and
-               PostToolUse on a Bash result of a few KB without secrets (post_bash)
+               PostToolUse on a Bash result of a few KB without secrets (post_bash), PostToolUse on a
+               Read result of the same size (post_read), a prompt with an @-mention of a source file
+               (prompt_at), and a Bash call reading a source file with a session taint store of 50
+               entries (bash_taint: the store and the hard-link check), and PostToolUse on a 5,000-line
+               log with secret-named assignments and URL passwords (post_big; in --check it must also
+               stay under 1 s p95, whatever the baseline)
   parser, bash, platform, date
 
     python3 dev/measure.py [--runs N] [--bash PATH] [--check] [--latency-factor F] [--json]
@@ -54,6 +59,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "tests" / "run_hook_cases.sh"
 HOOK = ROOT / "hooks" / "pre-tool-use.sh"
 POST_HOOK = ROOT / "hooks" / "post-tool-use.sh"
+PROMPT_HOOK = ROOT / "hooks" / "user-prompt-submit.sh"
 METRICS = Path(__file__).resolve().parent / "metrics.json"
 SCHEMA = "secret-guard.metrics/1"
 LATENCY_COMMAND = "npm test && git status --short"
@@ -102,7 +108,19 @@ def p95(samples: list) -> float:
 # Fake value for the realistic project: obviously fake, assembled so no file holds a provider-shaped string.
 FAKE_VALUE = "sk_" + "test_DEMO_ONLY_" + "FAKE" * 4
 SWEEP_COMMAND = "grep -rn foo ."
+PROMPT_AT = "look at @src/module1/index.ts and fix the failing test"
+TAINT_COMMAND = "cat src/module1/index.ts"
 POST_OUTPUT = "".join(f"src/module{i}/index.ts:{i}: export const value{i} = compute({i});\n" for i in range(60))
+# a large log: 5,000 lines, one in ten a secret-named assignment and one in ten a URL with a password (fake values)
+BIG_LINES = 5000
+BIG_OUTPUT = "".join(
+    (f"DB_PASSWORD=Demo-{i:05d}-FAKE-value\n" if i % 10 == 0 else "")
+    + (f"remote: https://bob:demo{i:05d}x@example.com/x.git\n" if i % 10 == 5 else "")
+    + (f"src/module{i}/index.ts:{i}: export const value{i} = compute({i});\n" if i % 5 else "")
+    for i in range(BIG_LINES)
+)
+#: post_big must stay under this p95 (ms) whatever the baseline: a slower hook gets near Claude Code's 10 s timeout
+BIG_P95_LIMIT_MS = 1000.0
 
 
 def make_project(project: Path) -> None:
@@ -123,25 +141,32 @@ def make_project(project: Path) -> None:
         (folder / "index.js").write_text("module.exports = 1;\n", encoding="utf-8")
 
 
-def payload(project: Path, event: str, command: str, response=None) -> str:
+def payload(project: Path, event: str, command: str, response=None, tool: str = "Bash", tool_input=None) -> str:
     data = {
         "session_id": "measure",
         "transcript_path": "/dev/null",
         "cwd": str(project),
         "permission_mode": "default",
         "hook_event_name": event,
-        "tool_name": "Bash",
-        "tool_input": {"command": command},
-        "tool_use_id": "toolu_measure",
     }
+    if event == "UserPromptSubmit":
+        data["prompt"] = command
+    else:
+        data["tool_name"] = tool
+        data["tool_input"] = tool_input if tool_input is not None else {"command": command}
+        data["tool_use_id"] = "toolu_measure"
     if response is not None:
         data["tool_response"] = response
     return json.dumps(data)
 
 
-def time_case(runs: int, bash: str, hook: Path, project: Path, stdin: str, expect: str, label: str) -> dict:
-    """Wall time of `bash HOOK` with STDIN, in milliseconds; expect is "pass" (no output) or "deny"."""
+def time_case(
+    runs: int, bash: str, hook: Path, project: Path, stdin: str, expect: str, label: str, env_extra=None
+) -> dict:
+    """Wall time of `bash HOOK` with STDIN, in milliseconds; expect is "pass" (no output), "deny" or "redact"."""
     env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(project))
+    env.pop("CLAUDE_PLUGIN_DATA", None)
+    env.update(env_extra or {})
     samples = []
     for i in range(WARMUP + runs):
         start = time.perf_counter()
@@ -149,7 +174,12 @@ def time_case(runs: int, bash: str, hook: Path, project: Path, stdin: str, expec
             [bash, str(hook)], input=stdin, cwd=str(project), env=env, capture_output=True, text=True, timeout=60
         )
         elapsed = (time.perf_counter() - start) * 1000.0
-        got = "deny" if '"permissionDecision":"deny"' in proc.stdout else ("pass" if not proc.stdout.strip() else "?")
+        if '"permissionDecision":"deny"' in proc.stdout:
+            got = "deny"
+        elif '"updatedToolOutput"' in proc.stdout:
+            got = "redact"
+        else:
+            got = "pass" if not proc.stdout.strip() else "?"
         if proc.returncode != 0 or got != expect:
             raise RuntimeError(f"case {label}: expected {expect}, got {got} (exit {proc.returncode})")
         if i >= WARMUP:
@@ -169,10 +199,28 @@ def time_hook(runs: int, bash: str) -> dict:
 
 def time_cases(runs: int, bash: str) -> dict:
     """The realistic cases, in one project with secrets next to the code."""
-    with tempfile.TemporaryDirectory(prefix="sg-measure-") as tmp:
+    with (
+        tempfile.TemporaryDirectory(prefix="sg-measure-") as tmp,
+        tempfile.TemporaryDirectory(prefix="sg-measure-data-") as dtmp,
+    ):
         project = Path(tmp).resolve()
         make_project(project)
         response = {"stdout": POST_OUTPUT, "stderr": "", "interrupted": False, "isImage": False}
+        read_file = str(project / "src" / "module1" / "index.ts")
+        read_response = {
+            "type": "text",
+            "file": {
+                "filePath": read_file,
+                "content": POST_OUTPUT,
+                "numLines": POST_OUTPUT.count("\n"),
+                "startLine": 1,
+                "totalLines": POST_OUTPUT.count("\n"),
+            },
+        }
+        # a session taint store with 50 entries (copies made by earlier calls), outside the project
+        data = Path(dtmp).resolve()
+        (data / "taint").mkdir(parents=True, exist_ok=True)
+        (data / "taint" / "measure").write_text("".join(f"/tmp/sg-measure-copy{i}\n" for i in range(50)))
         cases = {
             "bash_project": (HOOK, payload(project, "PreToolUse", LATENCY_COMMAND), "pass", LATENCY_COMMAND),
             "grep_sweep": (HOOK, payload(project, "PreToolUse", SWEEP_COMMAND), "deny", SWEEP_COMMAND),
@@ -182,10 +230,40 @@ def time_cases(runs: int, bash: str) -> dict:
                 "pass",
                 f"PostToolUse, {len(POST_OUTPUT)} bytes of output",
             ),
+            "post_read": (
+                POST_HOOK,
+                payload(project, "PostToolUse", "", read_response, tool="Read", tool_input={"file_path": read_file}),
+                "pass",
+                f"PostToolUse Read, {len(POST_OUTPUT)} bytes of content",
+            ),
+            "prompt_at": (
+                PROMPT_HOOK,
+                payload(project, "UserPromptSubmit", PROMPT_AT),
+                "pass",
+                PROMPT_AT,
+            ),
+            "bash_taint": (
+                HOOK,
+                payload(project, "PreToolUse", TAINT_COMMAND),
+                "pass",
+                TAINT_COMMAND + " (store of 50)",
+            ),
+            "post_big": (
+                POST_HOOK,
+                payload(
+                    project,
+                    "PostToolUse",
+                    "cat app.log",
+                    {"stdout": BIG_OUTPUT, "stderr": "", "interrupted": False, "isImage": False},
+                ),
+                "redact",
+                f"PostToolUse, {BIG_LINES} lines with secret-named assignments and URL passwords",
+            ),
         }
         out = {}
         for name, (hook, stdin, expect, what) in cases.items():
-            out[name] = {"what": what, **time_case(runs, bash, hook, project, stdin, expect, name)}
+            extra = {"CLAUDE_PLUGIN_DATA": str(data)} if name == "bash_taint" else None
+            out[name] = {"what": what, **time_case(runs, bash, hook, project, stdin, expect, name, extra)}
     return out
 
 
@@ -227,6 +305,11 @@ def regressions(base: dict, now: dict, factor: float) -> list:
     limit = base["latency_ms"]["p95"] * factor
     if now["latency_ms"]["p95"] > limit:
         problems.append(f"p95 latency {now['latency_ms']['p95']} ms is above {factor}x the baseline ({limit:.1f} ms)")
+    big = now.get("latency_cases", {}).get("post_big")
+    if big is not None and big["p95"] > BIG_P95_LIMIT_MS:
+        problems.append(
+            f"post_big: p95 latency {big['p95']} ms is above the absolute limit of {BIG_P95_LIMIT_MS:.0f} ms"
+        )
     for name, case in base.get("latency_cases", {}).items():
         got = now.get("latency_cases", {}).get(name)
         if got is not None and got["p95"] > case["p95"] * factor:

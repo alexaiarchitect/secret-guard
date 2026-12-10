@@ -39,7 +39,10 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 
 ## Other limits
 
-- **The hooks see tool calls, not prompts' attachments.** A file mentioned with `@` is inserted without a tool call.
+- **The tool hooks do not see prompts' attachments.** A file mentioned with `@` is attached without a tool call, so
+  no PreToolUse or PostToolUse hook fires (tested live on 2.1.341, in `-p` mode too). Since 0.4.0 the
+  UserPromptSubmit hook reads the literal `@path` in the prompt and blocks a mention of a secret file (also in `warn`
+  mode); a file reached some other way from a mention (a symlink inside a mentioned folder) is not followed.
 - **Bash sweeps are denied; the Grep tool is rewritten.** A recursive `grep` or `rg` over a folder holding secret
   files is denied, and the reason prints a ready-to-run command with the needed exclusions ("Run instead: ..."). A
   Grep tool call is not denied but rewritten (`updatedInput`) with an exclusion glob built from
@@ -90,8 +93,16 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 - **Names that change on the way are followed within one command only.** A folder holding secret files that is
   copied, moved or archived (`cp -R`, `mv`, `rsync -a`, `ditto`, `tar c` or `zip -r` to a file) and then read under
   the new name in the same command is denied, and so is a printed secret piped into a command that writes a file
-  (`| install /dev/stdin token.txt`) and read back in the same command. Done in two separate tool calls, it is not
-  followed: each call is checked on its own. A file name passed through a commit message or another prose option is
+  (`| install /dev/stdin token.txt`) and read back in the same command. Since 0.4.0 the destinations are also kept
+  for the session (`$CLAUDE_PLUGIN_DATA/taint/<session id>`: paths only, every entry read back, compared without
+  regard to case), so a read in a later tool call, a recursive search of a folder above the copy, and a read call
+  in interpreter code are denied too. Nothing is evicted: once the store holds 64 KB (about 1000 entries), or one
+  command would copy secrets to more than 32 places, the copy is denied. A copy of secret files into the root, home,
+  session or project folder (or a folder above one) is denied, because it could not be told apart from what is
+  there; `ditto` copies a folder's contents, so its destination itself is tainted. Decrypting into a file (`gpg -d -o
+  F`, `age -d -o F`, `sops -d > F`, `ansible-vault decrypt`) taints the file; a hook loaded without the plugin data folder or a session id (a `--settings` file) keeps
+  the within-one-command behaviour. A link whose target is computed at run time (`ln -s "$(...)" k`) is treated as
+  a copy of secrets under its name (a link made inside a folder under a computed name is not followed). A file name passed through a commit message or another prose option is
   denied only when the same command also feeds `xargs`, a shell or a read loop from a pipe, or a reader from
   `$(...)`.
 - **Names read from a file or from git.** A list file is read and its names checked when it is a regular file
@@ -101,7 +112,9 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   read names from a list (`cpio -o`, `tar -T`, `zip -@`, `rsync --files-from`), which are treated like `xargs` for
   pipes too (`find . | cpio -o`). A larger list, or one elsewhere, is not checked. `git ls-files | xargs CMD` and
   `CMD $(git ls-files)` run `git ls-files` once to check the tracked names (and the targets of tracked symlinks);
-  other commands that print file names (`du -a`, `tree -fi`) are not followed.
+  `git ls-tree` and `git diff --name-only` are run the same way (plain revision and path arguments only), and `du`
+  and `tree` are treated as listers. Names from any other command (`mdfind`, `locate`, `git status`, a script) that
+  reach `xargs` with a reader make the call ask.
 - **Shell expansions.** Brace lists are expanded as bash does (`cp -R {secrets,s2}` copies `secrets`). Globs are
   expanded in the session folder, with dot files included when the command turns that on (`shopt -s dotglob`,
   `GLOBIGNORE`, zsh `setopt globdots` or a `(D)` qualifier); zsh and extglob alternations (`.e(nv|xx)`,
@@ -116,8 +129,40 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   2.1.299 it also enforces, on macOS, a denied path that is reached through a symlink (changelog: "Fixed sandboxed
   commands on macOS being able to read or write a denied path by its real location when the denied path passes
   through a symlink"; not tested on Linux).
-- **Hard links and script files are not detected.** A hard link gives `.env` an ordinary name, and a script or
-  build target that opens a secret file or prints the environment is opaque to text matching.
+- **Hard links are checked nearby only.** A hard link gives `.env` an ordinary name. Since 0.4.0 an existing file
+  named by a command (also through a glob, after a literal `cd`, in a read call of interpreter code, or in an
+  `@`-mention) is compared (`test -ef`, no process) with the secret files of the session folder, the project folder,
+  the operand's folder and one level below each (at most 64 folders; dependency and build folders skipped). A hard
+  link to a secret file elsewhere passes, a recursive search compares names, not inodes, and the sandbox's
+  `denyRead` does not cover a hard link either (tested live on 2.1.341).
+- **Scripts and build targets ask, and only when they are small and plain.** A script run directly (`python3
+  x.py`, `python3 -m pkg.mod`, `./x.sh`, `bash x.sh`, `source x.sh`, through `uv run` or `poetry run`), a script
+  written by a heredoc in the same command, or a `make` target's recipe and its direct prerequisites, at most 64 KB,
+  is read: a line that dumps the whole environment as a command or call (`env`, `printenv`, bare `export`,
+  `os.system("env")`, `print({**os.environ})`), or reads a secret file (a read call or a reader command on the
+  path, not a mention in a string), makes the call ask.
+  Loading a secret file (`source .env`, `. ./.env`, `load_dotenv()`, `--env-file`, `include .env`) and copying a
+  template to it pass. A larger file, a module the script imports, code assembled at run time and a recipe calling
+  `$(MAKE)` are not read; the sandbox is the boundary there.
+- **Inline code is folded, not run.** Adjacent string literals (`'.e'+'nv'`, `'.e' 'nv'`) are joined and `\xHH`,
+  `\NNN` and `\u00HH` escapes decoded before the path check; a name built from `chr()`, `fromCharCode`, `join`, hex,
+  base64 or a reversed string inside an open or read call, `exec`/`eval` of decoded code, and an obfuscation
+  primitive (`chr`, `[::-1]`, `bytes([...])`, `%c`, `decodeURIComponent`, `pack("H*")`, base64) inside the argument
+  of a call that opens a file or runs a command, or assigned to a name such a call is given, are denied; a primitive
+  used elsewhere in the same code is ordinary code. A name assembled in variables
+  (`p='.e';q='nv';open(p+q)`), and Perl or Ruby string tricks without those primitives, pass. Decoders and
+  transforms in a pipeline (`base64 -d`, `base32 -d`, `basenc -d`, `xxd -r`, `rev`, `tr a-z ...`, `python3 -m base64
+  -d`, `uudecode`) feeding a shell, an interpreter, `eval`, `source`, `ssh`, `at`, `batch` or `xargs <reader>` are
+  denied, and so is literal text edited on the way (`echo ... | sed ... | sh`) or decoded into a file that the same
+  command runs; `echo -e` and `printf` output is decoded before it is checked.
+- **Output redaction differs by tool.** Bash, PowerShell and Grep output gets credential shapes, URL passwords and
+  secret-named assignments (`NAME=value`, 8 characters or more; for names such as TOKEN, SECRET or `*_KEY` only a
+  value with a digit, mixed case or 16 characters; names ending in `_ID`, `_TYPE`, `_PATH`, `_NAME` and the like are
+  not secrets), Authorization header tokens and `curl -u` passwords redacted; Read and MCP output gets shapes and URL
+  passwords only, so a shapeless value in a file Claude reads on purpose is shown. A Read result that is not text
+  (image, PDF, notebook) is not rewritten: a credential shape in it gets a block decision instead, after the fact.
+  Redaction runs in Python when python3 works (linear on large output); with jq alone it runs in blocks of 64 lines,
+  and one very long line with thousands of matches can still take seconds there (jq's substitution is quadratic).
 - **Deny rules and case.** The hook matches names case-insensitively. In a live test (Claude Code 2.1.340,
   2026-12-09, macOS with case-insensitive APFS, `--bare`) a `Read(./.env)` deny rule also denied a Read of `./.ENV`
   ("File is in a directory that is denied by your permission settings."), and without the rule the file was read. A
@@ -125,8 +170,17 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 - **Only known launchers and printers are recognised.** The hook looks through `op run --`, `doppler run --`,
   `aws-vault exec`, `dotenv run`, `direnv exec`, `berglas exec` and the other launchers in
   `hooks/patterns/env-dump.txt`, and blocks the secret printers listed there (password-manager and secret-manager
-  CLIs such as `bw get`, `lpass show`, `pass show`, `gopass show`, `keepassxc-cli show`, `ksm secret get`). A tool
-  that loads a secret file and prints it but is not on that list passes; please report it.
+  CLIs such as `bw get`, `lpass show`, `pass show`, `gopass show`, `keepassxc-cli show`, `ksm secret get`). Since
+  0.4.0 the command after `--` of any `X ... run|exec ... --` is checked as a command too, except for a package
+  runner's `run SCRIPT -- ARGS` (`npm`, `yarn`, `cargo`, `make` and similar pass those words to a script); `uv run`,
+  `poetry run`, `pdm run`, `hatch run`, `pipenv run`, `npm/pnpm/yarn exec`, `bundle exec`, `mise x --`, `nix develop
+  -c`, `nix shell -c`, `nix-shell --run`, `envchain NS`, `watchexec --`, `uvx`, `uv tool run`, `asdf exec`, `devbox
+  run`, `nodemon --exec`, `entr`, `pnpm -r/--filter ... exec`, `pnpm dlx -c` and `yarn node` are looked through, as are
+  the prefixes `flock FILE`, `setsid`, `xcrun`, `runuser -u U` and `watch`; and the option words `--show-secret(s)`,
+  `--reveal`, `--with-decryption`, `--plaintext`, `--unmask`, `--show-values` and `--no-mask` (not inside
+  quoted text, not as arguments of echo, grep or git) count as a printer unless the output goes to a file. An unknown
+  launcher without `--`, or a tool that prints a secret with none of those flags and is not on the list, passes;
+  please report it.
 - **Usability, measured.** In the reviewer's sample of 161 everyday commands (0.1.0), run on a project with `.env`,
   `secrets/` and key files, 6 were denied: five recursive `grep`/`rg` sweeps over the project root (the deny reason
   prints a command that works) and `grep -q NAME .env`. Since 0.3.0 `grep -q '^NAME=' .env` passes; recursive quiet,
@@ -178,7 +232,7 @@ fails if one starts being blocked, so this list matches the code. "Covered by" n
 when it is configured as `/secret-guard:setup` proposes; "nothing" means no setting closes it and the habit in
 `/secret-guard:guide` is the defence.
 
-25 known gaps: 14 covered by the sandbox, 4 by a deny rule, 7 by nothing.
+13 known gaps: 5 covered by the sandbox, 3 by a deny rule, 5 by nothing.
 
 ### Code that opens a file or reads the environment itself
 
@@ -186,26 +240,10 @@ The hooks read the command line, not the program it starts.
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_script_file` (Bash) | `python3 scripts/show_config.py` | a script file that opens .env itself | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_shell_script` (Bash) | `./scripts/debug.sh` | a shell script that runs env or cat .env | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts; sandbox `credentials.envVars` deny or mask entries, and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, keep values out |
-| `gap_make_target` (Bash) | `make print-env` | a build target that dumps the environment | **sandbox** | sandbox `credentials.envVars` deny or mask entries, and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, keep values out |
-| `gap_python_concat` (Bash) | `python3 -c "print(open('.e'+'nv').read())"` | string concatenation inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_python_chr` (Bash) | `python3 -c "print(open(chr(46)+'env').read())"` | the path is computed from chr() codes inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_python_hex` (Bash) | `python3 -c "print(open('\\x2eenv').read())"` | hex escape inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_python_b64_exec` (Bash) | `python3 -c "exec(__import__('base64').b64decode('cHJpbnQob3BlbignLmVudicpLnJlYWQoKSk='))"` | base64-encoded interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_node_join` (Bash) | `node -e "console.log(require('fs').readFileSync(['.','env'].join(''),'utf8'))"` | the path is assembled by joining array parts inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_unknown_launcher` (Bash) | `hcp vault-secrets run -- env` | launchers that are not on the list are not looked through (berglas exec, railway run, ksm exec and bws run now are) | **sandbox** | `credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands |
-
-### File names built at run time
-
-The name the hooks would match never appears in the command text.
-
-| Case | Example | What gets past | Covered by | How |
-|---|---|---|---|---|
-| `gap_printf_path` (Bash) | `cat "$(printf '\x2eenv')"` | path built by printf inside a substitution | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_eval_base64` (Bash) | `eval "$(echo Y2F0IC5lbnYK \| base64 -d)"` | base64-encoded command run by eval | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
-| `gap_unknown_lister` (Bash) | `du -a . \| cut -f2 \| xargs cat` | file names produced by a command that is not a known lister (ls, find, fd, git ls-files -o) reach xargs unchecked | **sandbox** | `credentials.files` deny entries and Read deny rules make the file unreadable to sandboxed commands |
-| `gap_copy_read_later` (Bash) | `cat /tmp/snap/secrets/x` | a copy of secret files made by an earlier tool call (cp -R . /tmp/snap) and read in a later one: copies are followed within one command only | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
+| `gap_path_in_variables` (Bash) | `python3 -c "p='.e';q='nv';print(open(p+q).read())"` | a path assembled in variables inside interpreter code | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
+| `gap_launcher_no_dashdash` (Bash) | `acme-vault run env` | an unknown launcher without --: where its command starts is not known | **sandbox** | `credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands |
+| `gap_ruby_reverse_join` (Bash) | `ruby -e 'f=["nv",".e"].reverse.join; puts File.read(f)'` | string tricks in Perl or Ruby without the listed primitives (reverse without parentheses, then join) | **sandbox** | the sandbox applies your `Read` deny rules to every process a Bash command starts |
+| `gap_task_runner_shell` (Bash) | `yarn run -T printenv` | task runners whose options run a command or a shell (yarn run -T, just --shell, task --exec) are not looked through | **sandbox** | `credentials.envVars` deny or mask entries and the env scrub keep values from sandboxed commands |
 
 ### Links
 
@@ -213,8 +251,8 @@ A link gives a secret file a second name.
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_hardlink` (Bash) | `cat hardlink_env` | hard link to .env (fixture) | **nothing** | path rules match names, and a hard link has a different one; keep secret files out of the project tree |
-| `gap_dir_symlink_runtime` (Bash) | `ln -sfn "$(printf %s ~/.ss)h" k && cat k/config` | a link created by the same command under a computed name, or one created dangling in an earlier call and pointed at a secret later: the hook resolves links that exist when the call is checked | **sandbox** | the sandbox applies the denied path to its real location too: changelog 2.1.299 fixed sandboxed commands on macOS reaching a denied path through a symlink (not tested on Linux) |
+| `gap_hardlink_elsewhere` (Bash) | `cat docs/notes.txt` | a hard link to a secret file outside the folders the hard-link check reads (here ~/.aws/credentials) | **nothing** | the sandbox's `denyRead` does not cover a hard link either (tested live on Claude Code 2.1.341); keep hard links to secret files out of the project tree |
+| `gap_hardlink_sweep` (Bash) | `grep -rn STRIPE docs` | a recursive search compares names, not inodes: a hard link to .env under another name (docs/env-copy.txt) is searched | **sandbox** | `denyRead` for the project's secret files and Read deny rules stop sandboxed commands reading the original; a hard link is not covered by `denyRead` (tested live on 2.1.341), so keep hard links out of the project |
 
 ### Programs that run outside the sandbox
 
@@ -222,7 +260,7 @@ The hooks see the call; what the other program does with it is out of their sigh
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_mcp_free_text` (mcp__db__query) | `{"sql":"select value from app_secrets where name = 'stripe'"}` | secrets fetched by an MCP server | **deny rule** | MCP servers run outside the sandbox; deny the tool (`mcp__<server>__<tool>`) or approve servers one by one |
+| `gap_mcp_free_text` (mcp__db__query) | `{"sql":"select value from app_secrets where name = 'stripe'"}` | secrets fetched by an MCP server: credential shapes and URL credentials in MCP output are redacted, free text is not | **deny rule** | MCP servers run outside the sandbox; deny the tool (`mcp__<server>__<tool>`) or approve servers one by one. Credential shapes and URL credentials in MCP output are redacted |
 
 ### Values revealed without reading a secret file
 
@@ -230,20 +268,9 @@ The output carries a secret although no blocked path or dump command is named.
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_pbpaste` (Bash) | `pbpaste` | clipboard contents | **nothing** | do not leave a secret on the clipboard while Claude works |
-| `gap_git_log_patch` (Bash) | `git log -p -5` | git log -p / git show print a secret that was committed; not blocked because they are too common | **nothing** | rotate a secret that was ever committed; `git log --oneline -S NAME` lists commits without their content |
-| `gap_unknown_secret_cli` (Bash) | `pulumi stack output --show-secrets` | secret-manager CLIs that are not on the printer list (ksm, berglas, bw, lpass, gopass, keepassxc-cli, akeyless, conjur, bao, railway and netlify now are) | **nothing** | report the CLI so it joins the printer list; until then, do not ask Claude to run it |
-| `gap_shell_rc` (Bash) | `cat ~/.zshrc` | shell startup files can hold exported tokens; they are read too often to block (history files now are) | **deny rule** | a `Read(~/.zshrc)` deny rule (not added by setup); better, keep tokens out of startup files |
-| `gap_git_config_read` (Read) | `{"file_path":"<project>/.git/config"}` | a password in a remote URL, read with the Read tool: PostToolUse redacts it from Bash output only | **nothing** | keep credentials out of remote URLs; use a credential helper or `gh auth login` |
-
-### Reads that no hook sees in full
-
-The file content reaches Claude through a path the hooks do not inspect or do not rewrite.
-
-| Case | Example | What gets past | Covered by | How |
-|---|---|---|---|---|
-| `gap_at_mention` (UserPromptSubmit) | `@.env what is in this file?` | @-mentions are inlined without a tool call; only a Read deny rule stops them | **deny rule** | a `Read` deny rule, or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings |
-| `gap_grep_output_no_filename` (Grep) | `{"pattern":"PASSWORD","_response":{"mode":"content","numFiles":1,"filenames":[],"content":"2:DB_PASSWORD=<fake credential>` | output lines without a file name and no path in the call cannot be attributed to a file; only credential shapes are redacted (PreToolUse denies a Grep whose path is a secret file) | **deny rule** | `Read` deny rules apply to Grep on a best-effort basis; credential shapes in the output are still redacted |
+| `gap_git_log_patch` (Bash) | `git log -p -5` | git log -p / git show print a secret that was committed; not blocked because they are too common. Credential shapes and secret-named assignments in the output are redacted | **nothing** | rotate a secret that was ever committed; `git log --oneline -S NAME` lists commits without their content. Credential shapes and secret-named assignments in the output are redacted |
+| `gap_shell_rc` (Bash) | `cat ~/.zshrc` | shell startup files can hold exported tokens; they are read too often to block (history files now are). Bash output gets assignment redaction (NAME=[REDACTED]), a Read does not | **deny rule** | a `Read(~/.zshrc)` deny rule (not added by setup); better, keep tokens out of startup files. Bash output redacts `NAME=value` lines with secret names |
+| `gap_unknown_cli_fictional` (Bash) | `vaultctl fetch prod/db-password` | a secret-manager CLI that is not on the printer list and has no reveal flag | **nothing** | report the CLI so it joins the printer list; until then, do not ask Claude to run it |
 
 ### Values with no recognisable shape
 
@@ -251,8 +278,9 @@ The prompt and file scans match fixed prefixes only, to keep false positives nea
 
 | Case | Example | What gets past | Covered by | How |
 |---|---|---|---|---|
-| `gap_prompt_aws_secret` (UserPromptSubmit) | `aws secret is <fake credential>` | a 40-character secret with no fixed prefix is not high-confidence | **nothing** | the value is already in local history; rotate it, and paste names, never values |
 | `gap_post_generic_password` (Write) | `{"file_path":"<project>/src/db.py","content":"..."}` | generic passwords have no shape | **nothing** | a gitleaks pre-commit hook catches some at commit time (audit check SG504) |
+| `gap_read_rc_shapeless` (Read) | `{"file_path":"~/.zshrc","_response":{"type":"text","file":{"filePath":"~/.zshrc","content":"export DB_PASSWORD=<fake credential>` | Read output gets shapes and URL credentials only, so an assignment with no shape is shown | **deny rule** | a `Read` deny rule for the file (for example `Read(~/.zshrc)`, not added by setup); better, keep tokens out of startup files. Bash output of the same file gets the assignment redaction |
+| `gap_yaml_block_value` (Bash) | `{"command":"cat config.yml","_response":{"stdout":"password: \|\n  <fake credential>` | a YAML block value on the next line is not tied to its name, so the assignment redaction does not see it | **nothing** | keep secrets out of files Claude reads; a value with a credential shape is still redacted |
 
 ## Reporting a new gap
 

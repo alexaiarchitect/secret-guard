@@ -15,6 +15,7 @@ value or any part of it.
 from __future__ import annotations
 
 import math
+import os
 import re
 from pathlib import Path
 
@@ -262,3 +263,41 @@ def scan_text(text: str) -> list:
             if SECRETISH_NAME.search(name) and looks_like_credential(value, name):
                 hits.append((number, len(value), name))
     return hits
+
+
+#: Folders a scan for secret-named files does not enter (dependencies, caches, git internals; `secrets/` is reported
+#: as a whole instead).
+SCAN_SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".tox",
+    "dist",
+    "build",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "secrets",
+}
+
+
+def secret_names(project: Path, max_depth: int = 4, cap: int = 30) -> list:
+    """Relative names of secret-looking files under `project` (a top-level `secrets/` or `.secrets/` folder as
+    `secrets/`); never opened, links not followed, at most `cap` names."""
+    found = []
+    project = Path(project)
+    base_depth = len(project.parts)
+    for root, dirs, files in os.walk(str(project), followlinks=False):
+        depth = len(Path(root).parts) - base_depth
+        if root == str(project):
+            found.extend(d + "/" for d in dirs if d.lower() in ("secrets", ".secrets"))
+        dirs[:] = [d for d in dirs if d.lower() not in SCAN_SKIP_DIRS and depth < max_depth]
+        for name in files:
+            rel = os.path.relpath(os.path.join(root, name), str(project))
+            if is_secret_path(rel):
+                found.append(rel)
+        if len(found) >= cap:
+            break
+    return sorted(found)[:cap]

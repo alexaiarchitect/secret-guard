@@ -22,12 +22,17 @@ unknown mode) are named in a warning.
 
 Targets:
 
-  project  .claude/settings.json gets the deny and ask rules; .gitignore gets the
-           secret file patterns. Never sandbox `mask` or plugin options: Claude
-           Code ignores both in project settings.
+  project  .claude/settings.json gets the deny and ask rules and
+           `sandbox.filesystem.denyRead` for the project's secret files (the fixed
+           top-level names plus the secret files found in the project, by name;
+           never opened); .gitignore gets the secret file patterns. Never sandbox
+           `mask` or plugin options: Claude Code ignores both in project settings.
   user     ~/.claude/settings.json gets the home credential-store deny rules (in
            `~/` form; a single leading `/` would mean ~/.claude) and the strict
-           sandbox block, plus `--env-var` and `--allow-domain` entries. A `mask`
+           sandbox block (with `sandbox.credentials.preset: "standard"`, the
+           built-in list of saved logins, set explicitly), plus `--env-var` and
+           `--allow-domain` entries. `--disable-file-mentions` also sets
+           `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"` (opt-in). A `mask`
            entry also adds `network.tlsTerminate: {}`, which is experimental.
            `--block-outside-reads` also sets
            `permissions.blockReadsOutsideWorkingDirectories: true`.
@@ -39,7 +44,8 @@ Targets:
 
     setup.py [PROJECT_DIR] --target user|project|managed
              [--env-var NAME[:deny|mask[:host,host]]]... [--allow-domain D]...
-             [--block-outside-reads] [--follow-symlink] [--ref SHA] [--dry-run|--apply] [--json]
+             [--block-outside-reads] [--disable-file-mentions] [--follow-symlink] [--ref SHA]
+             [--dry-run|--apply] [--json]
              [--home DIR]
 
 --dry-run (the default) prints a preview of every file that would change: the
@@ -93,6 +99,7 @@ from secret_guard.settings_io import (  # noqa: E402
     parse_settings_text,
     user_settings_path,
 )
+from secret_guard.shapes import secret_names  # noqa: E402
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 
@@ -284,6 +291,8 @@ def rerun_command(args, project: Path) -> str:
         argv += ["--home", str(Path(args.home).expanduser().resolve())]
     if args.block_outside_reads:
         argv.append("--block-outside-reads")
+    if getattr(args, "disable_file_mentions", False):
+        argv.append("--disable-file-mentions")
     if getattr(args, "follow_symlink", False):
         argv.append("--follow-symlink")
     argv.append("--apply")
@@ -313,6 +322,12 @@ def main(argv=None) -> int:
         action="store_true",
         help="user and managed targets: also set permissions.blockReadsOutsideWorkingDirectories (Claude's file "
         "tools then refuse reads outside the working directories; add one with /add-dir)",
+    )
+    parser.add_argument(
+        "--disable-file-mentions",
+        action="store_true",
+        help="user target: also set env CLAUDE_CODE_DISABLE_FILE_MENTIONS=1, so @file mentions are not attached "
+        "(secret-guard's prompt hook already blocks @-mentions of secret files)",
     )
     parser.add_argument(
         "--follow-symlink",
@@ -356,6 +371,12 @@ def main(argv=None) -> int:
             "for itself by committing the key, but setup does not do that for you)\n"
         )
         return EXIT_USAGE
+    if args.disable_file_mentions and args.target != "user":
+        sys.stderr.write(
+            "error: --disable-file-mentions applies to --target user only (Claude Code ignores the variable in "
+            "project and local settings; for an organisation, put it in the managed settings env)\n"
+        )
+        return EXIT_USAGE
     if args.follow_symlink and args.target != "user":
         sys.stderr.write("error: --follow-symlink applies to --target user only\n")
         return EXIT_USAGE
@@ -385,12 +406,22 @@ def main(argv=None) -> int:
                 sys.stderr.write(f"error: {project} is not a directory\n")
                 return EXIT_USAGE
             project = project.resolve()
+            found = secret_names(project)
             plans = [
                 plan_settings(
-                    project / ".claude" / "settings.json", ".claude/settings.json", cat.project_additions(), project
+                    project / ".claude" / "settings.json",
+                    ".claude/settings.json",
+                    cat.project_additions(found),
+                    project,
                 ),
                 plan_gitignore(project),
             ]
+            notes.append(
+                "sandbox.filesystem.denyRead keeps sandboxed commands (scripts, interpreters, build tools) from "
+                "reading the project's secret files while the sandbox is on (--target user turns it on). A hard "
+                "link to a secret file is not covered by it; secret-guard's hook checks hard links next to the "
+                "project's secret files."
+            )
             notes.append(
                 "Teams: also commit templates/team-repo-snippet.json's keys, then each clone runs: "
                 + cat.INSTALL_COMMAND
@@ -406,7 +437,22 @@ def main(argv=None) -> int:
             if config_dir:
                 path = Path(os.path.realpath(str(path.parent))) / path.name
             write_root = home if not config_dir else path.parent.parent
-            additions = cat.user_additions(env_vars, domains, block_outside_reads=args.block_outside_reads)
+            additions = cat.user_additions(
+                env_vars,
+                domains,
+                block_outside_reads=args.block_outside_reads,
+                disable_file_mentions=args.disable_file_mentions,
+            )
+            if args.disable_file_mentions:
+                notes.append(
+                    "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1: @file mentions are no longer attached to prompts, for any "
+                    "file. secret-guard's prompt hook already blocks @-mentions of secret files without it."
+                )
+            else:
+                notes.append(
+                    "Optional: --disable-file-mentions turns @file mentions off entirely "
+                    "(CLAUDE_CODE_DISABLE_FILE_MENTIONS=1); secret-guard already blocks @-mentions of secret files."
+                )
             plans = [plan_user_settings(path, _tilde(path, home), additions, write_root, args.follow_symlink)]
             if args.block_outside_reads:
                 notes.append(

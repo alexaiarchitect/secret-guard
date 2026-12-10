@@ -10,6 +10,15 @@ set -f
 
 cat >/dev/null 2>&1 || true
 
+# prune the session taint store (pre-tool-use.sh): files of sessions older than 7 days
+case ${CLAUDE_PLUGIN_DATA:-} in
+/?*)
+  if [ -d "$CLAUDE_PLUGIN_DATA/taint" ] && [ ! -L "$CLAUDE_PLUGIN_DATA/taint" ]; then
+    find "$CLAUDE_PLUGIN_DATA/taint" -maxdepth 1 -type f -mtime +7 -exec rm -f -- {} + 2>/dev/null || true
+  fi
+  ;;
+esac
+
 has_env_deny() {
   local f=$1
   [ -r "$f" ] || return 1

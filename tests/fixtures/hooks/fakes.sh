@@ -19,7 +19,10 @@ FAKE_SLACK="xo""xb-000000000000-${_f16}"
 FAKE_STRIPE="sk_""live_${_f16}${_f4}DEMO"
 FAKE_GOOG="AI""za${_f32}000"
 FAKE_NPM="np""m_${_f32}0000"
-FAKE_AWSSECRET="${_f4}fake${_f4}fake/${_f4}fake${_f4}fake+${_f4}fake"
+# 40 characters with upper case, lower case and a digit (the AWS secret access key shape the prompt check looks for
+# next to "aws ... secret"); FAKE_AWSLONG is 42 characters, so it is not one
+FAKE_AWSSECRET="${_f4}fake1234${_f4}fake/${_f4}fake+${_f4}fake12"
+FAKE_AWSLONG="${_f4}fake1234${_f4}fake/${_f4}fake+${_f4}fake1234"
 _pem_kw="PRIV""ATE KEY"
 FAKE_PEM="-----BEGIN RSA ${_pem_kw}-----
 MII${_f32}${_f16}
@@ -45,4 +48,4 @@ FAKE_GENPW="correct-""horse-""battery-staple"
 # The value inside the fixture project's .env files: never allowed to appear in any hook output.
 FAKE_ENV_VALUE="sk_""test_DEMO_ONLY_${_f16}abc123"
 
-FAKE_NAMES="GHP GHPAT AKIA SKANT OPENAI SLACK STRIPE GOOG NPM AWSSECRET GENPW DBURL PEMENC PEM"
+FAKE_NAMES="GHP GHPAT AKIA SKANT OPENAI SLACK STRIPE GOOG NPM AWSSECRET AWSLONG GENPW DBURL PEMENC PEM"

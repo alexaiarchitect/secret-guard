@@ -1169,3 +1169,55 @@ def test_credentials_preset_standard_passes(dirs):
     (home / ".claude" / "settings.json").write_text(json.dumps({"sandbox": {"credentials": {"preset": "standard"}}}))
     _, payload = audit_json(project, home, managed)
     assert "SG211" not in ids(payload) and "SG211" in passed(payload)
+
+
+# -- 0.4.0: sandbox denyRead, file mentions, git remote passwords -------------------
+
+
+def test_sandbox_on_without_deny_read_for_project_secrets(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("unguarded", tmp)
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps({"sandbox": {"enabled": True}}))
+    _, payload = audit_json(project, home, managed)
+    finding = next(f for f in payload["findings"] if f["id"] == "SG212")
+    assert ".env" in finding["detail"] and "hard link" in finding["detail"]
+    (project / ".claude").mkdir(exist_ok=True)
+    (project / ".claude" / "settings.json").write_text(
+        json.dumps({"sandbox": {"filesystem": {"denyRead": ["./.env"]}}})
+    )
+    _, payload = audit_json(project, home, managed)
+    assert "SG212" not in ids(payload) and "SG212" in passed(payload)
+
+
+def test_sandbox_off_skips_deny_read_check(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("unguarded", tmp)
+    _, payload = audit_json(project, home, managed)
+    assert "SG212" not in ids(payload) and "SG212" not in passed(payload)
+
+
+def test_file_mentions_info(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("unguarded", tmp)
+    _, payload = audit_json(project, home, managed)
+    assert next(f for f in payload["findings"] if f["id"] == "SG306")["severity"] == "info"
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}}))
+    _, payload = audit_json(project, home, managed)
+    assert "SG306" in passed(payload)
+
+
+def test_git_remote_password_names_the_remote_only(dirs):
+    tmp, home, managed = dirs
+    project = kit.materialise("unguarded", tmp)
+    secret = "FAKE" + "pass" + "word123"
+    (project / ".git").mkdir(exist_ok=True)
+    (project / ".git" / "config").write_text(
+        f'[remote "origin"]\n\turl = https://bob:{secret}@example.com/org/repo.git\n'
+        '[remote "mirror"]\n\turl = git@github.com:org/repo.git\n'
+    )
+    proc, payload = audit_json(project, home, managed)
+    finding = next(f for f in payload["findings"] if f["id"] == "SG506")
+    assert "remote origin" in finding["detail"] and "mirror" not in finding["detail"]
+    assert secret not in proc.stdout and secret not in proc.stderr

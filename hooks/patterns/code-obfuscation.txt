@@ -1,0 +1,22 @@
+# secret-guard: inline interpreter code that builds a file name or code at run time. Data, not code.
+# After editing, run python3 dev/compile_patterns.py (the hooks load hooks/patterns/compiled.sh).
+#
+# Format: kind<TAB>regex, POSIX extended regular expressions (case-sensitive), matched against inline code (python -c,
+# node -e, heredocs and code piped into an interpreter). Blank lines and lines starting with # are ignored. Kinds:
+#   direct  a hit denies the call by itself
+#   prim    an obfuscation primitive (character codes, reversal, decoding, format tricks)
+#   sink    the name of a call that opens a file or runs code (a call follows it: sink(...))
+# A sink call whose argument holds a prim (open(chr(46)+'env'), exec('tac'[::-1]+' .env'), system(pack("H*",..)))
+# is denied, and so is a sink called on a variable that was assigned from a prim (f=chr(46)+'env'; open(f)): the
+# file it opens, or the code it runs, is not in the command text for the hooks to check. A prim outside the sink's
+# argument (base64.b64decode(open('blob.b64').read()), sorted(x)[::-1] next to open('data.json')) is ordinary code.
+# Adjacent string literals ('.e'+'nv') and escapes (\x2e, \056, .) are folded and decoded in pre-tool-use.sh
+# (code_check) before the path patterns run, so they need no line here.
+
+# a file opened under a name built from character codes, joined parts, hex, base64 or a reversed string
+direct	(open|Path|readFile|readFileSync|read_text|read_bytes|fopen|file_get_contents|File\.read|File\.open|IO\.read|createReadStream|Get-Content)[[:space:]]*\([^)]*(chr\(|fromCharCode|\]\.join\(|['"][^'"]*['"]\.join\(|bytes\.fromhex|unhexlify|b64decode|atob\(|Buffer\.from\(|decode64|decode_base64|\[::-1\]|reversed\()
+# code decoded at run time and run
+direct	(exec|eval|compile|Function|execSync|system|popen)[[:space:]]*\([^;]*(b64decode|decodebytes|atob\(|Buffer\.from\([^)]*base64|fromhex|unhexlify|decode64|decode_base64|codecs\.decode)
+
+prim	chr[[:space:]]*\(|\(chr\)|\.chr([^A-Za-z0-9_]|$)|fromCharCode|\[::-1\]|\.reverse\(|reversed\(|bytes\([[:space:]]*\[|bytearray\(|a2b_base64|\\U0000|%c|:c\}|decodeURIComponent|unescape\(|pack\([[:space:]]*["']H\*|b64decode|b32decode|decodebytes|atob\(|Buffer\.from\(|fromhex|unhexlify|decode64|decode_base64|codecs\.decode|rot13|rot_13
+sink	(^|[^A-Za-z0-9_])(exec|eval|compile|system|popen|execSync|execFileSync|spawn|spawnSync|open|readFile|readFileSync|read_text|read_bytes|fopen|file_get_contents|passthru|shell_exec|Function|check_output|check_call|getoutput|getstatusoutput|run|call|Popen|createReadStream|copyfile|copy2|copyFileSync)

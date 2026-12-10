@@ -12,7 +12,8 @@ removes a user's rule or loosens a mode"):
 - `sandbox.credentials.files` / `envVars`: entries are appended by `path` /
   `name`; an existing entry for the same credential is left exactly as it is,
   with a warning when its mode is neither `deny` nor `mask`.
-- `sandbox.network.allowedDomains`: user-supplied domains are appended.
+- `sandbox.network.allowedDomains` and `sandbox.filesystem.denyRead`: missing entries are appended.
+- `sandbox.credentials.preset` is set only when absent (an existing value, `"none"` included, is left alone).
   `tlsTerminate` is added only when absent.
 - `permissions.blockReadsOutsideWorkingDirectories` (only when asked for) is
   set to true when absent or false; a non-boolean value is left alone, with a
@@ -131,6 +132,14 @@ def merge_settings(existing: dict, additions: dict) -> tuple:
                     target.append(copy.deepcopy(entry))
                     present.add(entry[ident])
                     changes.append(_change("add", f"sandbox.credentials.{key}", entry))
+            if "preset" in cred_add and "preset" not in creds:
+                creds["preset"] = cred_add["preset"]
+                changes.append(_change("set", "sandbox.credentials.preset", cred_add["preset"]))
+        fs_add = sandbox_add.get("filesystem") or {}
+        if fs_add.get("denyRead"):
+            filesystem = _require_object(sandbox, "filesystem", "sandbox.filesystem")
+            deny_read = _require_list(filesystem, "denyRead", "sandbox.filesystem.denyRead")
+            _append(deny_read, fs_add["denyRead"], "sandbox.filesystem.denyRead", changes)
 
     for key, value in additions.items():
         if key in ("permissions", "sandbox"):
@@ -199,6 +208,14 @@ def conflicts(existing: dict, additions: dict) -> list:
                                     "Fix its mode by hand.",
                                 }
                             )
+            if "preset" in cred_add and "preset" in creds and creds.get("preset") != cred_add["preset"]:
+                warnings.append(
+                    {
+                        "path": "sandbox.credentials.preset",
+                        "message": "sandbox.credentials.preset is already set to another value; it was left as is. "
+                        'With "none", sandboxed commands can read saved SSH and cloud logins.',
+                    }
+                )
     return warnings
 
 

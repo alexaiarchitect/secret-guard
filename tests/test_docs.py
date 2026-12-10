@@ -141,8 +141,12 @@ def hook_shapes() -> list:
     out = []
     for line in HOOK_SHAPES.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
-            name, _, regex = line.partition("\t")
-            out.append((name, re.compile(regex)))
+            columns = line.split("\t")
+            # the detection column; shapes with a keep column (redact:assignment, redact:bearer) match prose such as
+            # "token: ..." and apply to shell and Grep output only, so documentation is not held to them
+            if len(columns) >= 4:
+                continue
+            out.append((columns[0], re.compile(columns[1])))
     return out
 
 

@@ -2,28 +2,16 @@
 # through. If a row starts being blocked, the runner fails so the row moves to must_block.tsv. These rows are the
 # limits list in the README: the sandbox and deny rules, not this hook, are the boundary.
 id	event	tool	input_json	note
-gap_script_file	PreToolUse	Bash	{"command":"python3 scripts/show_config.py"}	a script file that opens .env itself
-gap_shell_script	PreToolUse	Bash	{"command":"./scripts/debug.sh"}	a shell script that runs env or cat .env
-gap_make_target	PreToolUse	Bash	{"command":"make print-env"}	a build target that dumps the environment
-gap_printf_path	PreToolUse	Bash	{"command":"cat \"$(printf '\\x2eenv')\""}	path built by printf inside a substitution
-gap_eval_base64	PreToolUse	Bash	{"command":"eval \"$(echo Y2F0IC5lbnYK | base64 -d)\""}	base64-encoded command run by eval
-gap_python_concat	PreToolUse	Bash	{"command":"python3 -c \"print(open('.e'+'nv').read())\""}	string concatenation inside interpreter code
-gap_python_chr	PreToolUse	Bash	{"command":"python3 -c \"print(open(chr(46)+'env').read())\""}	the path is computed from chr() codes inside interpreter code
-gap_python_hex	PreToolUse	Bash	{"command":"python3 -c \"print(open('\\\\x2eenv').read())\""}	hex escape inside interpreter code
-gap_python_b64_exec	PreToolUse	Bash	{"command":"python3 -c \"exec(__import__('base64').b64decode('cHJpbnQob3BlbignLmVudicpLnJlYWQoKSk='))\""}	base64-encoded interpreter code
-gap_node_join	PreToolUse	Bash	{"command":"node -e \"console.log(require('fs').readFileSync(['.','env'].join(''),'utf8'))\""}	the path is assembled by joining array parts inside interpreter code
-gap_hardlink	PreToolUse	Bash	{"command":"cat hardlink_env"}	hard link to .env (fixture)
-gap_pbpaste	PreToolUse	Bash	{"command":"pbpaste"}	clipboard contents
-gap_mcp_free_text	PreToolUse	mcp__db__query	{"sql":"select value from app_secrets where name = 'stripe'"}	secrets fetched by an MCP server
-gap_at_mention	UserPromptSubmit		@.env what is in this file?	@-mentions are inlined without a tool call; only a Read deny rule stops them
-gap_prompt_aws_secret	UserPromptSubmit		aws secret is @@AWSSECRET@@	a 40-character secret with no fixed prefix is not high-confidence
+gap_mcp_free_text	PreToolUse	mcp__db__query	{"sql":"select value from app_secrets where name = 'stripe'"}	secrets fetched by an MCP server: credential shapes and URL credentials in MCP output are redacted, free text is not
 gap_post_generic_password	PostToolUse	Write	{"file_path":"@@CWD@@/src/db.py","content":"conn = connect(user, '@@GENPW@@')\n"}	generic passwords have no shape
-gap_git_log_patch	PreToolUse	Bash	{"command":"git log -p -5"}	git log -p / git show print a secret that was committed; not blocked because they are too common
-gap_unknown_lister	PreToolUse	Bash	{"command":"du -a . | cut -f2 | xargs cat"}	file names produced by a command that is not a known lister (ls, find, fd, git ls-files -o) reach xargs unchecked
-gap_grep_output_no_filename	PostToolUse	Grep	{"pattern":"PASSWORD","_response":{"mode":"content","numFiles":1,"filenames":[],"content":"2:DB_PASSWORD=@@GENPW@@","numLines":1}}	output lines without a file name and no path in the call cannot be attributed to a file; only credential shapes are redacted (PreToolUse denies a Grep whose path is a secret file)
-gap_unknown_launcher	PreToolUse	Bash	{"command":"hcp vault-secrets run -- env"}	launchers that are not on the list are not looked through (berglas exec, railway run, ksm exec and bws run now are)
-gap_unknown_secret_cli	PreToolUse	Bash	{"command":"pulumi stack output --show-secrets"}	secret-manager CLIs that are not on the printer list (ksm, berglas, bw, lpass, gopass, keepassxc-cli, akeyless, conjur, bao, railway and netlify now are)
-gap_dir_symlink_runtime	PreToolUse	Bash	{"command":"ln -sfn \"$(printf %s ~/.ss)h\" k && cat k/config"}	a link created by the same command under a computed name, or one created dangling in an earlier call and pointed at a secret later: the hook resolves links that exist when the call is checked
-gap_copy_read_later	PreToolUse	Bash	{"command":"cat /tmp/snap/secrets/x"}	a copy of secret files made by an earlier tool call (cp -R . /tmp/snap) and read in a later one: copies are followed within one command only
-gap_shell_rc	PreToolUse	Bash	{"command":"cat ~/.zshrc"}	shell startup files can hold exported tokens; they are read too often to block (history files now are)
-gap_git_config_read	PreToolUse	Read	{"file_path":"@@CWD@@/.git/config"}	a password in a remote URL, read with the Read tool: PostToolUse redacts it from Bash output only
+gap_git_log_patch	PreToolUse	Bash	{"command":"git log -p -5"}	git log -p / git show print a secret that was committed; not blocked because they are too common. Credential shapes and secret-named assignments in the output are redacted
+gap_shell_rc	PreToolUse	Bash	{"command":"cat ~/.zshrc"}	shell startup files can hold exported tokens; they are read too often to block (history files now are). Bash output gets assignment redaction (NAME=[REDACTED]), a Read does not
+gap_path_in_variables	PreToolUse	Bash	{"command":"python3 -c \"p='.e';q='nv';print(open(p+q).read())\""}	a path assembled in variables inside interpreter code
+gap_launcher_no_dashdash	PreToolUse	Bash	{"command":"acme-vault run env"}	an unknown launcher without --: where its command starts is not known
+gap_unknown_cli_fictional	PreToolUse	Bash	{"command":"vaultctl fetch prod/db-password"}	a secret-manager CLI that is not on the printer list and has no reveal flag
+gap_hardlink_elsewhere	PreToolUse	Bash	{"command":"cat docs/notes.txt"}	a hard link to a secret file outside the folders the hard-link check reads (here ~/.aws/credentials)
+gap_read_rc_shapeless	PostToolUse	Read	{"file_path":"~/.zshrc","_response":{"type":"text","file":{"filePath":"~/.zshrc","content":"export DB_PASSWORD=@@GENPW@@\n","numLines":1,"startLine":1,"totalLines":1}}}	Read output gets shapes and URL credentials only, so an assignment with no shape is shown
+gap_hardlink_sweep	PreToolUse	Bash	{"command":"grep -rn STRIPE docs"}	a recursive search compares names, not inodes: a hard link to .env under another name (docs/env-copy.txt) is searched
+gap_yaml_block_value	PostToolUse	Bash	{"command":"cat config.yml","_response":{"stdout":"password: |\n  @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	a YAML block value on the next line is not tied to its name, so the assignment redaction does not see it
+gap_ruby_reverse_join	PreToolUse	Bash	{"command":"ruby -e 'f=[\"nv\",\".e\"].reverse.join; puts File.read(f)'"}	string tricks in Perl or Ruby without the listed primitives (reverse without parentheses, then join)
+gap_task_runner_shell	PreToolUse	Bash	{"command":"yarn run -T printenv"}	task runners whose options run a command or a shell (yarn run -T, just --shell, task --exec) are not looked through

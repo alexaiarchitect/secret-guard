@@ -213,8 +213,12 @@ def test_project_target_never_emits_trusted_scope_keys(dirs):
     project = kit.materialise("unguarded", tmp)
     payload = setup_json(project, "--target", "project", "--apply")
     text = (project / ".claude" / "settings.json").read_text()
-    for key in ("mask", "tlsTerminate", "pluginConfigs", "sandbox", '"allow"'):
+    for key in ("mask", "tlsTerminate", "pluginConfigs", '"allow"', '"credentials"', '"enabled"'):
         assert key not in text
+    # 0.4.0: the only sandbox key in project settings is filesystem.denyRead (verified live at project scope)
+    sandbox = json.loads(text)["sandbox"]
+    assert list(sandbox) == ["filesystem"] and list(sandbox["filesystem"]) == ["denyRead"]
+    assert "./.env" in sandbox["filesystem"]["denyRead"]
     assert all(key not in json.dumps(payload["files"]) for key in ("tlsTerminate", "pluginConfigs"))
 
 
@@ -1098,3 +1102,46 @@ def test_follow_target_refuses_a_target_replaced_before_the_write(tmp_path):
     with pytest.raises(safefs.UnsafePath) as err:
         target.recheck()
     assert "was replaced" in err.value.reason
+
+
+# -- 0.4.0: denyRead, preset, file mentions --------------------------------------------
+
+
+def test_project_deny_read_lists_found_secret_files(dirs):
+    tmp, home, _ = dirs
+    project = kit.materialise("unguarded", tmp)
+    (project / "app").mkdir()
+    (project / "app" / ".env").write_text("X=1\n")
+    setup_json(project, "--target", "project", "--apply")
+    deny_read = json.loads((project / ".claude" / "settings.json").read_text())["sandbox"]["filesystem"]["denyRead"]
+    assert deny_read[: len(cat.PROJECT_SANDBOX_DENY_READ)] == cat.PROJECT_SANDBOX_DENY_READ
+    assert "./app/.env" in deny_read and deny_read.count("./.env") == 1
+    # add-only: a second run adds nothing
+    again = setup_json(project, "--target", "project", "--apply")
+    assert not any(f["changed"] for f in again["files"])
+
+
+def test_user_target_sets_preset_and_optional_mentions_off(dirs):
+    tmp, home, _ = dirs
+    setup_json(tmp, "--target", "user", "--home", str(home), "--apply")
+    data = json.loads((home / ".claude" / "settings.json").read_text())
+    assert data["sandbox"]["credentials"]["preset"] == "standard"
+    assert "env" not in data
+    setup_json(tmp, "--target", "user", "--home", str(home), "--disable-file-mentions", "--apply")
+    data = json.loads((home / ".claude" / "settings.json").read_text())
+    assert data["env"] == {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}
+
+
+def test_existing_preset_none_is_left_with_a_warning(dirs):
+    tmp, home, _ = dirs
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps({"sandbox": {"credentials": {"preset": "none"}}}))
+    payload = setup_json(tmp, "--target", "user", "--home", str(home), "--apply")
+    assert json.loads((home / ".claude" / "settings.json").read_text())["sandbox"]["credentials"]["preset"] == "none"
+    assert any("preset" in w for f in payload["files"] for w in f["warnings"])
+
+
+def test_disable_file_mentions_is_user_only(dirs):
+    tmp, home, _ = dirs
+    proc = kit.setup(tmp, "--target", "project", "--disable-file-mentions")
+    assert proc.returncode == 2 and "user only" in proc.stderr

@@ -14,9 +14,23 @@
         ]
       }
     ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.sh"],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
-        "matcher": "Write|Edit|NotebookEdit|Bash|PowerShell|Grep",
+        "matcher": "Write|Edit|NotebookEdit|Bash|PowerShell|Grep|Read|mcp__.*",
         "hooks": [
           {
             "type": "command",

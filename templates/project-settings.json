@@ -49,5 +49,22 @@
       "Bash(git push *)",
       "WebFetch"
     ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyRead": [
+        "./.env",
+        "./.env.local",
+        "./.env.development",
+        "./.env.development.local",
+        "./.env.production",
+        "./.env.production.local",
+        "./.env.test",
+        "./.env.test.local",
+        "./.envrc",
+        "./secrets",
+        "./.secrets"
+      ]
+    }
   }
 }

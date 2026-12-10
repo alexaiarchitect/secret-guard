@@ -564,3 +564,246 @@ v3r_script_env	PreToolUse	Bash	{"command":"script -q /dev/null env"}	R9
 v3r_script_c_env	PreToolUse	Bash	{"command":"script -qc env /dev/null"}	R9: GNU script -c
 v3r_export_pn	PreToolUse	Bash	{"command":"export -pn"}	R9
 v3r_security_global_flag	PreToolUse	Bash	{"command":"security -q find-generic-password -s x -w"}	R9
+# 0.4.0: closed known gaps and their variants (c4_). ask_ rows ask; a sixth column is a Bash call run first in the same session.
+ask_c4_script_file	PreToolUse	Bash	{"command":"python3 scripts/show_config.py"}	was gap_script_file: the script opens .env (asks)
+ask_c4_shell_script	PreToolUse	Bash	{"command":"./scripts/debug.sh"}	was gap_shell_script: the script runs env (asks)
+ask_c4_bash_script	PreToolUse	Bash	{"command":"bash scripts/debug.sh"}	a shell script given to bash
+ask_c4_make_target	PreToolUse	Bash	{"command":"make print-env"}	was gap_make_target: the recipe runs env (asks)
+ask_c4_make_C	PreToolUse	Bash	{"command":"make -C . print-env"}	make -C DIR
+c4_printf_path	PreToolUse	Bash	{"command":"cat \"$(printf '\\x2eenv')\""}	was gap_printf_path: printf output decoded
+c4_printf_octal	PreToolUse	Bash	{"command":"cat \"$(printf '\\056env')\""}	octal escape in printf
+c4_echo_e_path	PreToolUse	Bash	{"command":"cat \"$(echo -e '\\x2eenv')\""}	echo -e escape
+c4_printf_parts	PreToolUse	Bash	{"command":"cat $(printf '%s' .e nv)"}	printf joins its arguments
+c4_eval_base64	PreToolUse	Bash	{"command":"eval \"$(echo Y2F0IC5lbnYK | base64 -d)\""}	was gap_eval_base64
+c4_sh_c_base64	PreToolUse	Bash	{"command":"sh -c \"$(echo Y2F0IC5lbnYK | base64 -d)\""}	decoded code run by sh -c
+c4_source_base64	PreToolUse	Bash	{"command":"source <(echo Y2F0IC5lbnYK | base64 -d)"}	decoded code sourced
+c4_cat_rev	PreToolUse	Bash	{"command":"cat \"$(echo vne. | rev)\""}	reversed name
+c4_python_concat	PreToolUse	Bash	{"command":"python3 -c \"print(open('.e'+'nv').read())\""}	was gap_python_concat
+c4_python_concat_spaces	PreToolUse	Bash	{"command":"python3 -c \"print(open('.e' + \\\"nv\\\").read())\""}	concatenation with spaces and mixed quotes
+c4_python_implicit	PreToolUse	Bash	{"command":"python3 -c \"print(open('.e' 'nv').read())\""}	implicit literal concatenation
+c4_python_hex	PreToolUse	Bash	{"command":"python3 -c \"print(open('\\\\x2eenv').read())\""}	was gap_python_hex
+c4_python_octal	PreToolUse	Bash	{"command":"python3 -c \"print(open('\\\\056env').read())\""}	octal escape
+c4_node_unicode	PreToolUse	Bash	{"command":"node -e \"console.log(require('fs').readFileSync('\\\\u002eenv','utf8'))\""}	\u escape
+c4_python_chr	PreToolUse	Bash	{"command":"python3 -c \"print(open(chr(46)+'env').read())\""}	was gap_python_chr
+c4_python_join	PreToolUse	Bash	{"command":"python3 -c \"print(open(''.join(['.','env'])).read())\""}	str.join of parts
+c4_python_b64_exec	PreToolUse	Bash	{"command":"python3 -c \"exec(__import__('base64').b64decode('cHJpbnQob3BlbignLmVudicpLnJlYWQoKSk='))\""}	was gap_python_b64_exec
+c4_node_join	PreToolUse	Bash	{"command":"node -e \"console.log(require('fs').readFileSync(['.','env'].join(''),'utf8'))\""}	was gap_node_join
+c4_node_fromcharcode	PreToolUse	Bash	{"command":"node -e \"console.log(require('fs').readFileSync(String.fromCharCode(46)+'env','utf8'))\""}	String.fromCharCode
+c4_node_eval_atob	PreToolUse	Bash	{"command":"node -e \"eval(atob('Y29uc29sZS5sb2coMSk='))\""}	eval of base64
+c4_hardlink	PreToolUse	Bash	{"command":"cat hardlink_env"}	was gap_hardlink: test -ef against secret files nearby
+c4_hardlink_docs	PreToolUse	Bash	{"command":"cat docs/env-copy.txt"}	hard link in another folder
+c4_read_hardlink	PreToolUse	Read	{"file_path":"@@CWD@@/docs/env-copy.txt"}	Read of a hard link
+ask_c4_pbpaste	PreToolUse	Bash	{"command":"pbpaste"}	was gap_pbpaste: the clipboard asks
+ask_c4_xclip_out	PreToolUse	Bash	{"command":"xclip -selection clipboard -o"}	xclip -o
+ask_c4_xsel	PreToolUse	Bash	{"command":"xsel --clipboard"}	xsel prints the selection
+ask_c4_wl_paste	PreToolUse	Bash	{"command":"wl-paste | head -5"}	wl-paste
+ask_c4_get_clipboard	PreToolUse	PowerShell	{"command":"Get-Clipboard"}	PowerShell clipboard
+c4_unknown_lister	PreToolUse	Bash	{"command":"du -a . | cut -f2 | xargs cat"}	was gap_unknown_lister: du is a lister
+c4_tree_xargs	PreToolUse	Bash	{"command":"tree -afi . | xargs cat"}	tree -a lists hidden files
+ask_c4_mdfind_xargs	PreToolUse	Bash	{"command":"mdfind -name config | xargs cat"}	an unknown producer of names asks
+ask_c4_git_status_xargs	PreToolUse	Bash	{"command":"git status --porcelain | cut -c4- | xargs cat"}	git status is not modelled: asks
+c4_git_ls_tree_xargs	PreToolUse	Bash	{"command":"cd repo && git ls-tree -r --name-only HEAD | xargs cat"}	committed .env listed by git ls-tree (needs git)
+c4_git_diff_names_xargs	PreToolUse	Bash	{"command":"cd repo && git diff --name-only | xargs cat"}	changed .env listed by git diff --name-only (needs git)
+c4_grep_output_no_filename	PostToolUse	Grep	{"pattern":"PASSWORD","_response":{"mode":"content","numFiles":1,"filenames":[],"content":"2:DB_PASSWORD=@@GENPW@@","numLines":1}}	was gap_grep_output_no_filename: assignment redaction
+c4_unknown_launcher	PreToolUse	Bash	{"command":"hcp vault-secrets run -- env"}	was gap_unknown_launcher
+c4_hcp_no_dashdash	PreToolUse	Bash	{"command":"hcp vault-secrets run env"}	a known launcher without --
+c4_uv_run_env	PreToolUse	Bash	{"command":"uv run -- env"}	generic X run -- CMD
+c4_esc_run_cat	PreToolUse	Bash	{"command":"esc run acme/dev -- cat .env"}	the command after -- is checked in full
+c4_kubectl_exec_env	PreToolUse	Bash	{"command":"kubectl exec web -- printenv"}	generic exec -- CMD
+c4_unknown_secret_cli	PreToolUse	Bash	{"command":"pulumi stack output --show-secrets"}	was gap_unknown_secret_cli: generic reveal flag
+c4_pulumi_config_get	PreToolUse	Bash	{"command":"pulumi config get dbPassword"}	named printer
+c4_phase_secrets_get	PreToolUse	Bash	{"command":"phase secrets get DB_PASSWORD"}	named printer
+c4_ssm_plaintext	PreToolUse	Bash	{"command":"acme-secrets read prod --plaintext"}	generic --plaintext flag
+c4_dir_symlink_runtime	PreToolUse	Bash	{"command":"ln -sfn \"$(printf %s ~/.ss)h\" k && cat k/config"}	was gap_dir_symlink_runtime: printf output decoded
+c4_ln_computed_later	PreToolUse	Bash	{"command":"cat k2/config"}	a link with a computed target, read in a later call (session taint store)	{"command":"ln -s \"$(cat target.txt)\" k2"}
+c4_copy_read_later	PreToolUse	Bash	{"command":"cat /tmp/snap/secrets/x"}	was gap_copy_read_later: session taint store	{"command":"cp -R . /tmp/snap"}
+c4_copy_read_later_tool	PreToolUse	Read	{"file_path":"/tmp/snapr/secrets/x"}	the Read tool checks the store too	{"command":"cp -R . /tmp/snapr"}
+c4_at_mention	UserPromptSubmit		@.env what is in this file?	was gap_at_mention: @-mentions are checked in the prompt
+c4_at_mention_quoted	UserPromptSubmit		please summarise @"secrets/x"	quoted @-mention
+c4_at_mention_lines	UserPromptSubmit		check @app/.env#L1-3, thanks	line range and punctuation
+c4_at_mention_link	UserPromptSubmit		what does @envlink say?	a symlink to .env
+c4_prompt_aws_secret	UserPromptSubmit		aws secret is @@AWSSECRET@@	was gap_prompt_aws_secret: AWS key context
+c4_prompt_aws_ini	UserPromptSubmit		aws_secret_access_key = @@AWSSECRET@@	credentials-file line
+c4_post_read_git_config	PostToolUse	Read	{"file_path":"@@CWD@@/.git/config","_response":{"type":"text","file":{"filePath":"@@CWD@@/.git/config","content":"[remote \"origin\"]\n\turl = https://bob:@@GENPW@@@example.com/org/repo.git\n","numLines":2,"startLine":1,"totalLines":2}}}	was gap_git_config_read: Read output redaction of url-credential
+c4_post_read_shape	PostToolUse	Read	{"file_path":"@@CWD@@/docs/setup.md","_response":{"type":"text","file":{"filePath":"@@CWD@@/docs/setup.md","content":"token: @@GHP@@\n","numLines":1,"startLine":1,"totalLines":1}}}	credential shape in a file read
+c4_post_read_notebook	PostToolUse	Read	{"file_path":"@@CWD@@/a.ipynb","_response":{"type":"notebook","file":{"filePath":"@@CWD@@/a.ipynb","cells":[{"cell_type":"code","source":"key = '@@SKANT@@'"}]}}}	a Read shape other than text: blocked, not rewritten
+c4_post_mcp_shape	PostToolUse	mcp__db__query	{"sql":"select 1","_response":[{"type":"text","text":"key @@SKANT@@"}]}	MCP output: shapes redacted
+c4_post_mcp_url	PostToolUse	mcp__db__query	{"sql":"select 1","_response":[{"type":"text","text":"dsn @@DBURL@@"}]}	MCP output: URL credentials redacted
+c4_post_bash_shell_rc	PostToolUse	Bash	{"command":"cat ~/.zshrc","_response":{"stdout":"export DEMO_API_TOKEN=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	mitigates gap_shell_rc: assignment redaction
+c4_post_bash_git_log_patch	PostToolUse	Bash	{"command":"git log -p -5","_response":{"stdout":"+DB_PASSWORD=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	mitigates gap_git_log_patch
+c4_post_bash_json_secret	PostToolUse	Bash	{"command":"cat config.json","_response":{"stdout":"{\"clientSecret\": \"@@GENPW@@\"}\n","stderr":"","interrupted":false,"isImage":false}}	quoted JSON value
+c4_post_powershell_assign	PostToolUse	PowerShell	{"command":"Get-Content app.config","_response":{"stdout":"ApiKey=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	PowerShell output
+c4_write_marker	PreToolUse	Write	{"file_path":"@@CWD@@/config.env.example","content":"DB_PASSWORD=[REDACTED:assignment:28 chars]\n"}	a redaction marker written back
+c4_edit_marker	PreToolUse	Edit	{"file_path":"@@CWD@@/src/app.ts","old_string":"a","new_string":"const key = '[REDACTED:github-token:40 chars]';"}	in an edit too
+c4_skill_cat_env	PreSkillShellCommand	Bash	{"command":"cat .env"}	NEW: a skill's inline !`...` line (PreSkillShellCommand)
+c4_skill_env	PreSkillShellCommand	Bash	{"command":"env"}	inline environment dump
+c4_skill_pbpaste	PreSkillShellCommand	Bash	{"command":"pbpaste"}	an ask becomes a deny for inline lines
+c4_skill_script	PreSkillShellCommand	Bash	{"command":"./scripts/debug.sh"}	script ask becomes a deny
+c4_skill_powershell	PreSkillShellCommand	PowerShell	{"command":"Get-Content .env"}	PowerShell inline line
+# 0.4.0 adversarial review (c4r_)
+c4r_4_assign	PreToolUse	Write	{"file_path":"@@CWD@@/src/config.py","content":"API_KEY=[REDACTED:assignment:20 chars]\n"}	review: redaction marker
+c4r_4_json	PreToolUse	Edit	{"file_path":"@@CWD@@/src/c.json","old_string":"a","new_string":"\"token\": \"[REDACTED:github-token:40 chars]\""}	review: redaction marker
+c4r_4_yaml	PreToolUse	Write	{"file_path":"@@CWD@@/config.yml","content":"password: [REDACTED:assignment:12 chars]\n"}	review: redaction marker
+ask_c4r_5_xsel_o	PreToolUse	Bash	{"command":"xsel -bo"}	review: clipboard
+c4r_6_0	PreToolUse	Bash	{"command":"echo 'vne. tac' | rev | bash"}	review: pipeline decoder
+c4r_6_1	PreToolUse	Bash	{"command":"printf 'cat \\x2eenv' | sh"}	review: pipeline decoder
+c4r_6_2	PreToolUse	Bash	{"command":"echo -e 'cat \\x2eenv' | sh"}	review: pipeline decoder
+c4r_6_3	PreToolUse	Bash	{"command":"echo LmVudg== | base64 -d | xargs cat"}	review: pipeline decoder
+c4r_6_4	PreToolUse	Bash	{"command":"printf '\\x2eenv' | xargs cat"}	review: pipeline decoder
+c4r_6_5	PreToolUse	Bash	{"command":"echo .fow | tr a-z za-y | xargs cat"}	review: pipeline decoder
+c4r_6_6	PreToolUse	Bash	{"command":"echo Y2F0IC5lbnYK | base32 -d | sh"}	review: pipeline decoder
+c4r_6_7	PreToolUse	Bash	{"command":"echo x | basenc --base64 -d | sh"}	review: pipeline decoder
+c4r_6_8	PreToolUse	Bash	{"command":"echo Y2F0IC5lbnYK | python3 -m base64 -d | sh"}	review: pipeline decoder
+c4r_6_9	PreToolUse	Bash	{"command":"cat \"$(echo LmVudg== | base32 -d)\""}	review: pipeline decoder
+c4r_7_0	PreToolUse	Bash	{"command":"cat docs/env-cop*"}	review: hard link
+c4r_7_1	PreToolUse	Bash	{"command":"cat docs/*.txt"}	review: hard link
+c4r_7_2	PreToolUse	Bash	{"command":"head docs/*"}	review: hard link
+c4r_7_3	PreToolUse	Bash	{"command":"cd docs && cat env-copy.txt"}	review: hard link
+c4r_7_4	PreToolUse	Bash	{"command":"python3 -c \"print(open('docs/env-copy.txt').read())\""}	review: hard link
+c4r_8_case	PreToolUse	Bash	{"command":"cat /TMP/SGSNAP8/secrets/x"}	review: taint store	{"command":"cp -R . /tmp/sgsnap8"}
+c4r_8_grep_parent	PreToolUse	Bash	{"command":"grep -rn STRIPE /tmp/sgsnap8"}	review: taint store	{"command":"cp -R . /tmp/sgsnap8"}
+c4r_8_grep_rec_dot	PreToolUse	Bash	{"command":"cd /tmp/sgsnap8 && grep -rn . ."}	review: taint store	{"command":"cp -R . /tmp/sgsnap8"}
+c4r_8_find	PreToolUse	Bash	{"command":"find /tmp/sgsnap8 -type f -exec cat {} +"}	review: taint store	{"command":"cp -R . /tmp/sgsnap8"}
+c4r_8_greptool	PreToolUse	Grep	{"pattern":"KEY","path":"/tmp/sgsnap8"}	review: taint store	{"command":"cp -R . /tmp/sgsnap8"}
+c4r_8_py	PreToolUse	Bash	{"command":"python3 -c \"print(open('/tmp/sgsnap8/secrets/x').read())\""}	review: taint store	{"command":"cp -R . /tmp/sgsnap8"}
+c4r_9_0	PreToolUse	Bash	{"command":"npm exec printenv"}	review: launcher or reveal flag
+c4r_9_1	PreToolUse	Bash	{"command":"pnpm exec printenv"}	review: launcher or reveal flag
+c4r_9_2	PreToolUse	Bash	{"command":"yarn exec printenv"}	review: launcher or reveal flag
+c4r_9_3	PreToolUse	Bash	{"command":"uv run printenv"}	review: launcher or reveal flag
+c4r_9_4	PreToolUse	Bash	{"command":"poetry run env"}	review: launcher or reveal flag
+c4r_9_5	PreToolUse	Bash	{"command":"pdm run env"}	review: launcher or reveal flag
+c4r_9_6	PreToolUse	Bash	{"command":"hatch run env"}	review: launcher or reveal flag
+c4r_9_7	PreToolUse	Bash	{"command":"pipenv run env"}	review: launcher or reveal flag
+c4r_9_8	PreToolUse	Bash	{"command":"mise x -- env"}	review: launcher or reveal flag
+c4r_9_9	PreToolUse	Bash	{"command":"mise exec -- env"}	review: launcher or reveal flag
+c4r_9_10	PreToolUse	Bash	{"command":"nix develop -c env"}	review: launcher or reveal flag
+c4r_9_11	PreToolUse	Bash	{"command":"nix shell nixpkgs#hello -c printenv"}	review: launcher or reveal flag
+c4r_9_12	PreToolUse	Bash	{"command":"envchain aws env"}	review: launcher or reveal flag
+c4r_9_13	PreToolUse	Bash	{"command":"watchexec -- env"}	review: launcher or reveal flag
+c4r_9_14	PreToolUse	Bash	{"command":"foo a b c d run -- env"}	review: launcher or reveal flag
+c4r_9_15	PreToolUse	Bash	{"command":"acme get --show-secret"}	review: launcher or reveal flag
+c4r_9_16	PreToolUse	Bash	{"command":"age --decrypt secrets.age"}	review: --decrypt of a decryption tool prints the plaintext
+c4r_9_17	PreToolUse	Bash	{"command":"acme get --unmask"}	review: launcher or reveal flag
+c4r_9_18	PreToolUse	Bash	{"command":"acme list --show-values"}	review: launcher or reveal flag
+c4r_9_19	PreToolUse	Bash	{"command":"acme list --no-mask"}	review: launcher or reveal flag
+ask_c4r_10_0	PreToolUse	Bash	{"command":"source scripts/debug.sh"}	review: script check
+ask_c4r_10_1	PreToolUse	Bash	{"command":". scripts/debug.sh"}	review: script check
+ask_c4r_10_2	PreToolUse	Bash	{"command":"python3 -X dev scripts/show_config.py"}	review: script check
+ask_c4r_10_3	PreToolUse	Bash	{"command":"python3 -m scripts.show_config"}	review: script check
+ask_c4r_10_4	PreToolUse	Bash	{"command":"uv run python scripts/show_config.py"}	review: script check
+ask_c4r_10_5	PreToolUse	Bash	{"command":"poetry run python scripts/show_config.py"}	review: script check
+ask_c4r_10_6	PreToolUse	Bash	{"command":"node scripts/read_env.js"}	review: script check
+ask_c4r_10_7	PreToolUse	Bash	{"command":"python3 scripts/read_text.py"}	review: script check
+ask_c4r_10_8	PreToolUse	Bash	{"command":"bash scripts/usr_env.sh"}	review: script check
+ask_c4r_10_9	PreToolUse	Bash	{"command":"bash scripts/env0.sh"}	review: script check
+ask_c4r_10_10	PreToolUse	Bash	{"command":"bash scripts/bare_export.sh"}	review: script check
+ask_c4r_10_11	PreToolUse	Bash	{"command":"bash scripts/declare_x.sh"}	review: script check
+ask_c4r_10_12	PreToolUse	Bash	{"command":"bash scripts/command_env.sh"}	review: script check
+ask_c4r_10_13	PreToolUse	Bash	{"command":"python3 scripts/spread_env.py"}	review: script check
+ask_c4r_10_14	PreToolUse	Bash	{"command":"python3 scripts/system_env.py"}	review: script check
+ask_c4r_10_15	PreToolUse	Bash	{"command":"python3 scripts/subprocess_env.py"}	review: script check
+ask_c4r_10_16	PreToolUse	Bash	{"command":"node scripts/spread_env.js"}	review: script check
+ask_c4r_10_17	PreToolUse	Bash	{"command":"cat > a.py <<'EOF'\nprint(open('.env').read())\nEOF\npython3 a.py"}	review: script check
+ask_c4r_11_0	PreToolUse	Bash	{"command":"osascript -e 'the clipboard'"}	review: clipboard read
+ask_c4r_11_1	PreToolUse	Bash	{"command":"termux-clipboard-get"}	review: clipboard read
+ask_c4r_11_2	PreToolUse	Bash	{"command":"tmux show-buffer"}	review: clipboard read
+ask_c4r_11_3	PreToolUse	Bash	{"command":"tmux save-buffer -"}	review: clipboard read
+ask_c4r_11_4	PreToolUse	Bash	{"command":"python3 -c \"import pyperclip; print(pyperclip.paste())\""}	review: clipboard read
+c4r_12_export	UserPromptSubmit		export AWS_SECRET_ACCESS_KEY=@@AWSSECRET@@	review: prompt
+c4r_12_ini	UserPromptSubmit		aws_secret_access_key=@@AWSSECRET@@	review: prompt
+c4r_12_m0	UserPromptSubmit		what is in @cfgdir/x	review: prompt
+c4r_12_m1	UserPromptSubmit		read @e0	review: prompt
+c4r_12_m2	UserPromptSubmit		read @hardlink_env	review: prompt
+c4r_12_m3	UserPromptSubmit		read @docs/env-copy.txt	review: prompt
+c4r_14_0	PreToolUse	Bash	{"command":"python3 -c \"open((chr)(46)+'env')\""}	review: interpreter obfuscation
+c4r_14_1	PreToolUse	Bash	{"command":"python3 -c \"import os; os.system(bytes([99,97,116,32,46,101,110,118]).decode())\""}	review: interpreter obfuscation
+c4r_14_2	PreToolUse	Bash	{"command":"python3 -c \"exec('tac'[::-1]+' .env')\""}	review: interpreter obfuscation
+c4r_14_3	PreToolUse	Bash	{"command":"node -e \"require('child_process').execSync(decodeURIComponent('cat%20.env'))\""}	review: interpreter obfuscation
+c4r_14_4	PreToolUse	Bash	{"command":"perl -e 'system(pack(\"H*\",\"636174202e656e76\"))'"}	review: interpreter obfuscation
+c4r_14_5	PreToolUse	Bash	{"command":"ruby -e 'system(\"cat \"+46.chr+\"env\")'"}	review: interpreter obfuscation
+c4r_14_6	PreToolUse	Bash	{"command":"python3 -c \"import subprocess; subprocess.run(['cat', '%c%s' % (46,'env')])\""}	review: interpreter obfuscation
+c4r_13_0	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"apiKey = \"@@GENPW@@\"\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_1	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"secretKey: @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_2	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"encryptionKey=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_3	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"signing_key=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_4	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"privateKeyPem=\"@@GENPW@@\"\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_5	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"tokenValue=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_6	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"SECRETKEY=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_7	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"MYSQL_PWD=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_8	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"DB_PASS=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_9	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"PASSWORD=\"correct horse battery\"\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_10	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"PASSWORD='abc$defghij'\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_11	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"NAME_TOKEN= @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_12	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"API_TOKEN\t=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_13	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"token := @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_14	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"'password' => '@@GENPW@@'\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_15	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"Authorization: Bearer @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_grep	PostToolUse	Grep	{"pattern":"x","_response":{"mode":"content","numFiles":1,"filenames":[],"content":"3:apiKey: '@@GENPW@@'","numLines":1}}	review: assignment redaction
+c4r_8_cp_parent_read	PreToolUse	Bash	{"command":"cat ../secrets/x"}	review: a folder copied next to the project is tainted under its own name	{"command":"cp -r secrets .."}
+c4r_8_grep_tmp	PreToolUse	Bash	{"command":"grep -rn STRIPE /tmp"}	review: a sweep of a folder above a tainted copy	{"command":"cp -R . /tmp/sgsnap8"}
+# 0.4.0 second adversarial review (c4s_)
+c4s_Ab0	PreToolUse	Bash	{"command":"python3 -c \"open((chr)(46)+'env')\""}	second review: obfuscation into a sink
+c4s_Ab1	PreToolUse	Bash	{"command":"python3 -c \"import os; os.system(bytes([99,97,116,32,46,101,110,118]).decode())\""}	second review: obfuscation into a sink
+c4s_Ab2	PreToolUse	Bash	{"command":"python3 -c \"exec('tac'[::-1]+' .env')\""}	second review: obfuscation into a sink
+c4s_Ab3	PreToolUse	Bash	{"command":"node -e \"require('child_process').execSync(decodeURIComponent('cat%20.env'))\""}	second review: obfuscation into a sink
+c4s_Ab4	PreToolUse	Bash	{"command":"perl -e 'system(pack(\"H*\",\"636174202e656e76\"))'"}	second review: obfuscation into a sink
+c4s_Ab5	PreToolUse	Bash	{"command":"ruby -e 'system(\"cat \"+46.chr+\"env\")'"}	second review: obfuscation into a sink
+c4s_Ab6	PreToolUse	Bash	{"command":"python3 -c \"import subprocess; subprocess.run(['cat', '%c%s' % (46,'env')])\""}	second review: obfuscation into a sink
+c4s_Ab7	PreToolUse	Bash	{"command":"python3 -c \"f=chr(46)+'env'; print(open(f).read())\""}	second review: obfuscation into a sink
+ask_c4s_Bd	PreToolUse	Bash	{"command":"python3 scripts/dump_json.py"}	second review: environment dumped
+c4s_Dd0	PreToolUse	Bash	{"command":"gpg --decrypt msg.asc"}	second review: decryption printed
+c4s_Dd1	PreToolUse	Bash	{"command":"age -d secrets.age"}	second review: decryption printed
+c4s_Dd2	PreToolUse	Bash	{"command":"ansible-vault view vault.yml"}	second review: decryption printed
+c4s_Dd3	PreToolUse	Bash	{"command":"pulumi stack output --show-secrets=1"}	second review: decryption printed
+c4s_Dt	PreToolUse	Bash	{"command":"cat /tmp/sgdec1"}	second review: decrypted file tainted	{"command":"gpg -d --output /tmp/sgdec1 x.gpg"}
+c4s_Ed	PreToolUse	Bash	{"command":"cd app && grep -rn KEY ."}	second review: cd before a sweep
+c4s_X0	PreToolUse	Bash	{"command":"xargs -a .env echo"}	second review: xargs -a reads its file
+c4s_X1	PreToolUse	Bash	{"command":"xargs --arg-file=.env echo"}	second review: xargs -a reads its file
+c4s_X2	PreToolUse	Bash	{"command":"xargs -a.env echo"}	second review: xargs -a reads its file
+c4s_X3	PreToolUse	Bash	{"command":"xargs -a ~/.aws/credentials echo"}	second review: xargs -a reads its file
+ask_c4s_Xask	PreToolUse	Bash	{"command":"echo --show-secrets | xargs pulumi stack output"}	second review: xargs supplies a secret CLI its arguments
+c4s_Di0	PreToolUse	Bash	{"command":"ditto secrets ~"}	second review: ditto copies contents
+c4s_Di1	PreToolUse	Bash	{"command":"cat /tmp/sgditto/x"}	second review: ditto copies contents	{"command":"ditto secrets /tmp/sgditto"}
+c4s_Cp_home	PreToolUse	Bash	{"command":"cp -R . ~"}	second review: copy into a never-taint folder
+c4s_T0	PreToolUse	Bash	{"command":"echo 'pat .env' | tr p c | sh"}	second review: text edited into a shell, decoded file run
+c4s_T1	PreToolUse	Bash	{"command":"echo 'cat .anv' | sed s/a/e/2 | sh"}	second review: text edited into a shell, decoded file run
+c4s_T2	PreToolUse	Bash	{"command":"echo 'cat .anv' | awk '{print}' | bash"}	second review: text edited into a shell, decoded file run
+c4s_T3	PreToolUse	Bash	{"command":"echo Y2F0IC5lbnY= | base64 -d > /tmp/r.sh; sh /tmp/r.sh"}	second review: text edited into a shell, decoded file run
+c4s_T4	PreToolUse	Bash	{"command":"echo Y2F0IC5lbnY= | base64 -d | ssh localhost"}	second review: text edited into a shell, decoded file run
+c4s_L0	PreToolUse	Bash	{"command":"pnpm -r exec printenv"}	second review: launcher
+c4s_L1	PreToolUse	Bash	{"command":"pnpm --filter web exec printenv"}	second review: launcher
+c4s_L2	PreToolUse	Bash	{"command":"pnpm dlx -c printenv"}	second review: launcher
+c4s_L3	PreToolUse	Bash	{"command":"npx --call=printenv"}	second review: launcher
+c4s_L4	PreToolUse	Bash	{"command":"yarn node -e \"console.log(process.env)\""}	second review: launcher
+c4s_L5	PreToolUse	Bash	{"command":"bun run --bun printenv"}	second review: launcher
+c4s_L6	PreToolUse	Bash	{"command":"uv tool run printenv"}	second review: launcher
+c4s_L7	PreToolUse	Bash	{"command":"uvx --from x printenv"}	second review: launcher
+c4s_L8	PreToolUse	Bash	{"command":"asdf exec printenv"}	second review: launcher
+c4s_L9	PreToolUse	Bash	{"command":"nix-shell --run printenv"}	second review: launcher
+c4s_L10	PreToolUse	Bash	{"command":"devbox run printenv"}	second review: launcher
+c4s_L11	PreToolUse	Bash	{"command":"nodemon --exec printenv"}	second review: launcher
+c4s_L12	PreToolUse	Bash	{"command":"entr printenv"}	second review: launcher
+c4s_L13	PreToolUse	Bash	{"command":"flock /tmp/l printenv"}	second review: launcher
+c4s_L14	PreToolUse	Bash	{"command":"setsid printenv"}	second review: launcher
+c4s_L15	PreToolUse	Bash	{"command":"xcrun printenv"}	second review: launcher
+c4s_L16	PreToolUse	Bash	{"command":"runuser -u x printenv"}	second review: launcher
+c4s_L17	PreToolUse	Bash	{"command":"npm x -- printenv"}	second review: launcher
+c4s_L18	PreToolUse	Bash	{"command":"yarn dlx -p x printenv"}	second review: launcher
+c4s_H0	PreToolUse	Bash	{"command":"cat deep/*/*/cfg.txt"}	second review: deeper hard link
+c4s_H1	PreToolUse	Bash	{"command":"cd deep && cat */*/cfg.txt"}	second review: deeper hard link
+c4s_H2	PreToolUse	Bash	{"command":"cat Notes.md"}	second review: deeper hard link
+c4s_M0	PreToolUse	Write	{"file_path":"@@CWD@@/src/api.ts","content":"headers: { Authorization: 'Bearer [REDACTED:bearer:40 chars]' }\n"}	second review: redaction marker
+c4s_M1	PreToolUse	Write	{"file_path":"@@CWD@@/src/db.py","content":"URL = 'postgres://app:[REDACTED:url-credential:12 chars]@db/app'\n"}	second review: redaction marker
+c4s_M2	PreToolUse	Write	{"file_path":"@@CWD@@/src/c.ts","content":"const key = `[REDACTED:assignment:20 chars]`;\n"}	second review: redaction marker
+c4s_M3	PreToolUse	Bash	{"command":"cat > config.env <<'EOF'\nAPI_KEY=[REDACTED:assignment:20 chars]\nEOF"}	second review: redaction marker
+c4s_M4	PreToolUse	Bash	{"command":"echo 'API_KEY=[REDACTED:assignment:20 chars]' > config.env"}	second review: redaction marker
+c4s_Ch0	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"db_password2=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	second review: secret assignment
+c4s_Ch1	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"Password1: @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	second review: secret assignment
+c4s_Ch2	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"apiKey2=\"@@GENPW@@\"\n","stderr":"","interrupted":false,"isImage":false}}	second review: secret assignment
+c4s_Ch3	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"x-api-key: @@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	second review: secret assignment
+c4s_Ch4	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"API-KEY=@@GENPW@@\n","stderr":"","interrupted":false,"isImage":false}}	second review: secret assignment
+c4s_Ch5	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"curl -u bob:@@GENPW@@ https://x\n","stderr":"","interrupted":false,"isImage":false}}	second review: secret assignment
+c4s_T_uudecode	PreToolUse	Bash	{"command":"echo Y2F0IC5lbnY= | uudecode | sh"}	second review: commands piped into a shell, at or batch
+c4s_T_at	PreToolUse	Bash	{"command":"echo 'cat .env' | at now"}	second review: commands piped into a shell, at or batch
+c4s_T_batch	PreToolUse	Bash	{"command":"echo 'cat .env' | batch"}	second review: commands piped into a shell, at or batch
+c4s_T_watch	PreToolUse	Bash	{"command":"echo 'cat .env' | watch -n1 -x sh"}	second review: commands piped into a shell, at or batch

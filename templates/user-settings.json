@@ -103,7 +103,8 @@
           "path": "~/.password-store",
           "mode": "deny"
         }
-      ]
+      ],
+      "preset": "standard"
     }
   }
 }

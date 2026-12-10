@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # $ in single-quoted text is literal on purpose (regexes, jq programs, advice)
-# secret-guard PostToolUse hook (matcher Write|Edit|NotebookEdit|Bash|PowerShell|Grep).
+# secret-guard PostToolUse hook (matcher Write|Edit|NotebookEdit|Bash|PowerShell|Grep|Read|mcp__.*).
 #
 # After Write/Edit/NotebookEdit: scans the written file on disk for high-confidence credential shapes
 # (hooks/patterns/credential-shapes.txt). On a hit it returns decision "block" with the file, line number and
@@ -10,8 +10,13 @@
 # [REDACTED:<pattern-name>:<length> chars], plus additionalContext saying a value was redacted.
 # After Grep: the tool response is {mode, numFiles, filenames, content, numLines, totalLines} (observed on Claude
 # Code 2.1.332), with "file:line:text" lines in content. Lines from a secret file (.env, keys, ...) are withheld and
-# credential shapes redacted, returned as updatedToolOutput with the same shape. This backs up the PreToolUse
-# exclusion glob.
+# credential shapes and secret-named assignments (DB_PASSWORD=...) redacted, returned as updatedToolOutput with the
+# same shape. This backs up the PreToolUse exclusion glob. Bash and PowerShell output gets the assignment redaction
+# too.
+# After Read: credential shapes and URL credentials in file.content are redacted ({type: "text", file: {...}}, the
+# shape verified live on Claude Code 2.1.341; every other key is kept). After an MCP tool: the same in the text of
+# each {type: "text"} item of the content array. Read and MCP output gets no assignment redaction (a config file
+# Claude reads on purpose would lose too much).
 # The tool has already run; this limits what Claude sees, it does not undo the action.
 # POSIXLY_CORRECT in the environment would start bash in POSIX mode, where process substitution is a syntax error
 set +o posix
@@ -99,56 +104,129 @@ scan_file() {
   sg_exit 0
 }
 
+# Redaction, one parser pass. $mode says which part of tool_response is rewritten, so the result keeps the tool's
+# exact output shape (Claude Code silently ignores an updatedToolOutput of another shape: verified live on 2.1.341
+# for Read):
+#   shell  Bash, PowerShell: stdout and stderr of {stdout, stderr, interrupted, isImage, ...}
+#   read   Read: file.content of {type: "text", file: {filePath, content, numLines, startLine, totalLines}}
+#   mcp    MCP tools: the text of each {type: "text", text} item of the content array
+# Every other key is kept as it is. A value of another shape cannot be rewritten safely: the call is then answered
+# with a block decision (the reason tells Claude a credential-shaped value was in the output). A string leaf over
+# 1 MB is left as it is. Nothing is printed when nothing changed.
 SG_JQ_REDACT='
-def red($p): if type == "string"
-  then reduce $p[] as $x (.; gsub("(?<m>" + $x[1] + ")"; "[REDACTED:" + $x[0] + ":" + (.m | length | tostring) + " chars]"))
+def red1($x): gsub("(?<k>" + $x[1] + ")(?<m>" + $x[2] + ")"; (.k // "") + "[REDACTED:" + $x[0] + ":" + (.m | length | tostring) + " chars]");
+# in blocks of 64 lines (gsub over a whole large output is quadratic in jq: each match slices the whole string): a
+# block is rewritten only when the combined pattern finds something in it; the private-key block, which spans lines, is redacted over the whole text
+def red($p): if type == "string" and length <= 1048576
+  then ([$p[] | select(.[0] != "private-key-block")]) as $l
+  | ([$l[] | "(?:" + .[1] + ")(?:" + .[2] + ")"] | join("|")) as $any
+  | (if ($l | length) > 0 then split("\n") | . as $ls
+      | [range(0; $ls | length; 64) | $ls[.:. + 64] | join("\n") | if test($any) then reduce $l[] as $x (.; red1($x)) else . end]
+      | join("\n") else . end)
+  | (if contains("PRIVATE KEY") then reduce ($p[] | select(.[0] == "private-key-block")) as $x (.; red1($x)) else . end)
   else . end;
 ($a0 | split("\n") | map(select(length > 0) | split("\t"))) as $p
-| .tool_response
-| if type == "object" then
-    {hookSpecificOutput: {hookEventName: "PostToolUse",
-      updatedToolOutput: ((if has("stdout") then .stdout |= red($p) else . end) | (if has("stderr") then .stderr |= red($p) else . end)),
-      additionalContext: $a1}}
-  else {decision: "block", reason: $a1} end'
+| .tool_response as $r
+| (if $mode == "shell" then
+     (if ($r | type) == "object" then $r | (if has("stdout") then .stdout |= red($p) else . end) | (if has("stderr") then .stderr |= red($p) else . end) else null end)
+   elif $mode == "read" then
+     (if ($r | type) == "object" and $r.type == "text" and ($r.file | type) == "object" and ($r.file.content | type) == "string"
+      then $r | .file.content |= red($p) else null end)
+   else
+     (if ($r | type) == "array" then $r | map(if type == "object" and .type == "text" and (.text | type) == "string" then .text |= red($p) else . end) else null end)
+   end) as $new
+| if $new == null then {decision: "block", reason: $a1}
+  elif $new == $r then empty
+  else {hookSpecificOutput: {hookEventName: "PostToolUse", updatedToolOutput: $new, additionalContext: $a1}} end'
 
 SG_PY_REDACT='
 import json, re, sys
 d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-pats = [l.split("\t", 1) for l in sys.argv[1].split("\n") if "\t" in l]
+pats = []
+for l in sys.argv[1].split("\n"):
+    f = l.split("\t", 2)
+    if len(f) == 3:
+        pats.append((f[0], re.compile("(?P<k>" + f[1] + ")(?P<m>" + f[2] + ")")))
+mode = sys.argv[3]
 def red(s):
-    if not isinstance(s, str):
+    if not isinstance(s, str) or len(s) > 1048576:
         return s
     for name, rx in pats:
-        s = re.sub(rx, lambda m, n=name: "[REDACTED:%s:%d chars]" % (n, len(m.group(0))), s)
+        s = rx.sub(lambda m, n=name: (m.group("k") or "") + "[REDACTED:%s:%d chars]" % (n, len(m.group("m"))), s)
     return s
 r = d.get("tool_response")
-if isinstance(r, dict):
-    r = dict(r)
-    for k in ("stdout", "stderr"):
-        if k in r:
-            r[k] = red(r[k])
-    out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": r, "additionalContext": sys.argv[2]}}
+new = None
+if mode == "shell":
+    if isinstance(r, dict):
+        new = dict(r)
+        for k in ("stdout", "stderr"):
+            if k in new:
+                new[k] = red(new[k])
+elif mode == "read":
+    f = r.get("file") if isinstance(r, dict) else None
+    if r.get("type") == "text" if isinstance(r, dict) else False:
+        if isinstance(f, dict) and isinstance(f.get("content"), str):
+            new = dict(r)
+            new["file"] = dict(f)
+            new["file"]["content"] = red(f["content"])
 else:
+    if isinstance(r, list):
+        new = []
+        for x in r:
+            if isinstance(x, dict) and x.get("type") == "text" and isinstance(x.get("text"), str):
+                x = dict(x)
+                x["text"] = red(x["text"])
+            new.append(x)
+if new is None:
     out = {"decision": "block", "reason": sys.argv[2]}
+elif new == r:
+    sys.exit(0)
+else:
+    out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": new, "additionalContext": sys.argv[2]}}
 print(json.dumps(out, separators=(",", ":")))
 '
 
-redact_output() {
-  local all="$SG_RESP_STDOUT"$'\n'"$SG_RESP_STDERR" table msg
-  if [ "$SG_RESP_TYPE" = string ]; then
-    if [ "$SG_PARSER" = jq ]; then
-      all=$(printf '%s' "$SG_INPUT" | jq -r '.tool_response | gsub("\u0000"; "\n")')
-    else
-      all=$(printf '%s' "$SG_INPUT" | "$SG_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["tool_response"].replace("\x00", "\n"))')
-    fi
+# Redaction runs in Python whenever python3 works, even when jq parsed the input: Python's re.sub is linear on large
+# output, while jq's gsub grows quadratically with the text (a 5,000-line log took seconds). Without python3, jq
+# redacts line by line. Sets REDACT_WITH (jq, or the python3 command).
+redact_engine() {
+  REDACT_WITH=jq
+  if [ "$SG_PARSER" = python ]; then
+    REDACT_WITH=$SG_PY
+  elif command -v python3 >/dev/null 2>&1 && python3 -I -c '' >/dev/null 2>&1; then
+    REDACT_WITH=python3
   fi
-  if ! sg_scan_shapes "$all" redact; then return 0; fi
-  table=$(sg_shape_table redact)
-  msg="secret-guard redacted output shaped like a credential ($SG_SHAPE_HITS) from this $SG_TOOL result; Claude was not shown the value. Do not try to print it again. If it is a real credential, tell the user to rotate it, and refer to secrets by variable NAME in later commands."
-  if [ "$SG_PARSER" = jq ]; then
-    printf '%s' "$SG_INPUT" | jq -c --arg a0 "$table" --arg a1 "$msg" "$SG_JQ_REDACT"
+}
+
+# $1 = shell (Bash, PowerShell: every shape, the assignment shape included) or output (Read, MCP: credential shapes
+# and URL credentials only).
+redact_output() {
+  local scope=$1 all table msg mode
+  case $SG_TOOL in
+  Read) mode="read" ;;
+  mcp__*) mode=mcp ;;
+  *) mode=shell ;;
+  esac
+  if [ "$mode" = shell ]; then
+    all="$SG_RESP_STDOUT"$'\n'"$SG_RESP_STDERR"
+    if [ "$SG_RESP_TYPE" = string ]; then
+      if [ "$SG_PARSER" = jq ]; then
+        all=$(printf '%s' "$SG_INPUT" | jq -r '.tool_response | gsub("\u0000"; "\n")')
+      else
+        all=$(printf '%s' "$SG_INPUT" | "$SG_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["tool_response"].replace("\x00", "\n"))')
+      fi
+    fi
   else
-    printf '%s' "$SG_INPUT" | "$SG_PY" -I -c "$SG_PY_REDACT" "$table" "$msg"
+    all=$SG_RESP_TEXT
+  fi
+  if ! sg_scan_shapes "$all" "$scope"; then return 0; fi
+  table=$(sg_shape_table "$scope")
+  msg="secret-guard redacted output shaped like a credential ($SG_SHAPE_HITS) from this $SG_TOOL result; Claude was not shown the value. Do not try to print it again. If it is a real credential, tell the user to rotate it, and refer to secrets by variable NAME in later commands."
+  redact_engine
+  if [ "$REDACT_WITH" = jq ]; then
+    printf '%s' "$SG_INPUT" | jq -c --arg a0 "$table" --arg a1 "$msg" --arg mode "$mode" "$SG_JQ_REDACT"
+  else
+    printf '%s' "$SG_INPUT" | "$REDACT_WITH" -I -c "$SG_PY_REDACT" "$table" "$msg" "$mode"
   fi
   sg_exit 0
 }
@@ -159,7 +237,17 @@ redact_output() {
 # jq part: the lines were already attributed by awk (SG_AWK_GREP, linear time, regexes compiled once); jq only
 # redacts credential shapes and builds the JSON. $out arrives on a file descriptor (no temporary file, no ARG_MAX).
 SG_JQ_GREP='
-def red($p): reduce $p[] as $x (.; gsub("(?<m>" + $x[1] + ")"; "[REDACTED:" + $x[0] + ":" + (.m | length | tostring) + " chars]"));
+def red1($x): gsub("(?<k>" + $x[1] + ")(?<m>" + $x[2] + ")"; (.k // "") + "[REDACTED:" + $x[0] + ":" + (.m | length | tostring) + " chars]");
+# in blocks of 64 lines (gsub over a whole large output is quadratic in jq: each match slices the whole string): a
+# block is rewritten only when the combined pattern finds something in it; the private-key block, which spans lines, is redacted over the whole text
+def red($p): if type == "string" and length <= 1048576
+  then ([$p[] | select(.[0] != "private-key-block")]) as $l
+  | ([$l[] | "(?:" + .[1] + ")(?:" + .[2] + ")"] | join("|")) as $any
+  | (if ($l | length) > 0 then split("\n") | . as $ls
+      | [range(0; $ls | length; 64) | $ls[.:. + 64] | join("\n") | if test($any) then reduce $l[] as $x (.; red1($x)) else . end]
+      | join("\n") else . end)
+  | (if contains("PRIVATE KEY") then reduce ($p[] | select(.[0] == "private-key-block")) as $x (.; red1($x)) else . end)
+  else . end;
 ($a0 | split("\n") | map(select(length > 0) | split("\t"))) as $p
 | (.tool_response.content // "") as $c
 | ($out | red($p)) as $r
@@ -195,7 +283,11 @@ END { printf "%d", nw }'
 SG_PY_GREP='
 import json, re, sys
 d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-pats = [l.split("\t", 1) for l in sys.argv[1].split("\n") if "\t" in l]
+pats = []
+for l in sys.argv[1].split("\n"):
+    f = l.split("\t", 2)
+    if len(f) == 3:
+        pats.append((f[0], re.compile("(?P<k>" + f[1] + ")(?P<m>" + f[2] + ")")))
 allow = re.compile(sys.argv[3], re.I) if sys.argv[3] else None
 block = re.compile(sys.argv[4], re.I) if sys.argv[4] else None
 r = d.get("tool_response")
@@ -228,7 +320,7 @@ for l in c_lines:
         rows.append(l)
 out = "\n".join(rows)
 for name, rx in pats:
-    out = re.sub(rx, lambda m, n=name: "[REDACTED:%s:%d chars]" % (n, len(m.group(0))), out)
+    out = rx.sub(lambda m, n=name: (m.group("k") or "") + "[REDACTED:%s:%d chars]" % (n, len(m.group("m"))), out)
 if out == c:
     sys.exit(0)
 r = dict(r)
@@ -246,10 +338,11 @@ grep_output() {
     if [ "${SG_KEYS[k]}" = path ] && sg_path_hit "${SG_VALS[k]}" path; then whole=1; fi
     k=$((k + 1))
   done
-  table=$(sg_shape_table redact)
+  table=$(sg_shape_table shell)
   msg="secret-guard removed secret values from this Grep result. Do not try to read them another way; refer to secrets by environment variable NAME. To search code, pass a path such as src/ or a glob such as *.ts."
-  if [ "$SG_PARSER" = python ]; then
-    printf '%s' "$SG_INPUT" | "$SG_PY" -I -c "$SG_PY_GREP" "$table" "$msg" "$SG_RE_ALLOW" "$SG_RE_BLOCK_PATH" "$whole"
+  redact_engine
+  if [ "$REDACT_WITH" != jq ]; then
+    printf '%s' "$SG_INPUT" | "$REDACT_WITH" -I -c "$SG_PY_GREP" "$table" "$msg" "$SG_RE_ALLOW" "$SG_RE_BLOCK_PATH" "$whole"
     sg_exit 0
   fi
   content=$(printf '%s' "$SG_INPUT" | jq -j '.tool_response.content // "" | strings | gsub("\u0000"; "\n")')
@@ -281,7 +374,10 @@ Write | Edit | MultiEdit | NotebookEdit)
   done
   ;;
 Bash | PowerShell)
-  redact_output
+  redact_output shell
+  ;;
+Read | mcp__*)
+  redact_output output
   ;;
 esac
 sg_exit 0

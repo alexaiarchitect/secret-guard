@@ -128,9 +128,10 @@ Run `/secret-guard:audit` in the project (or `python3 skills/audit/scripts/audit
 Expected:
 
 - the summary line reads `0 high, 0 medium` and the exit code is 0;
-- SG001 to SG013, SG101, SG105, SG201 to SG211, SG301, SG406, SG501, SG502 and SG505 are under PASSED, SG101 with
-  scope `(user)`;
-- what may remain is information only: SG302 (the scrub keeps GitHub tokens, unless you listed them), SG504 (no
+- SG001 to SG013, SG101, SG105, SG201 to SG212, SG301, SG406, SG501, SG502, SG505 and SG506 are under PASSED, SG101
+  with scope `(user)`;
+- what may remain is information only: SG306 (`@file` mentions are on; secret-guard blocks mentions of secret
+  files, and setup's `--disable-file-mentions` turns them off), SG302 (the scrub keeps GitHub tokens, unless you listed them), SG504 (no
   gitleaks pre-commit hook; optional), SG014 (file-tool reads outside the project are allowed; setup's
   `--block-outside-reads` turns the block on) and SG601 (no managed settings, so a mod you install yourself could
   override a hook; install only mods you trust). In a repository whose settings define hooks or pre-approve MCP

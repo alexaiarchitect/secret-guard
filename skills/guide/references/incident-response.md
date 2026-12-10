@@ -77,8 +77,8 @@ Run `/secret-guard:audit` and fix what it reports, starting with the finding tha
 | It came in through | Close it with |
 |---|---|
 | Claude reading `.env` or a key file | `Read` deny rules (SG001 to SG006, SG012, SG013) and the plugin's hook (SG101) |
-| an `@file` mention | `Read` deny rules (SG002); no hook sees `@` mentions |
-| a script or build target that printed it | the sandbox with credential entries (SG201 to SG205) |
+| an `@file` mention | `Read` deny rules (SG002); secret-guard's prompt hook blocks a mention of a secret file by name (0.4.0), and `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` turns mentions off (SG306) |
+| a script or build target that printed it | the sandbox with credential entries (SG201 to SG205) and `sandbox.filesystem.denyRead` for the project's secret files (SG212); the hook asks before a small script that prints them |
 | an environment dump | the env scrub (SG301) and sandbox `credentials.envVars` |
 | a value pasted into the prompt | the habit: paste names, never values; the `prompt_check` option is on by default |
 | `.mcp.json`, settings `env` or `CLAUDE.md` | `${VAR}` references (SG401 to SG403) |

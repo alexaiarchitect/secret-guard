@@ -311,39 +311,230 @@ is_secret_dir_name() {
 # the secrets. Paths are kept normalised and absolute, without macOS's /private prefix.
 TAINT=()
 TAINT_SHOW=()
+TAINT_WHEN=()
 taint_canon() {
   TAINT_C=$1
   case $TAINT_C in
   /private/tmp | /private/tmp/* | /private/var | /private/var/* | /private/etc | /private/etc/*) TAINT_C=${TAINT_C#/private} ;;
   esac
 }
+# Tainted paths are compared case-insensitively everywhere: macOS and Windows file systems are, and on a
+# case-sensitive one this only errs towards denying (/tmp/SNAP for a tainted /tmp/snap).
+TAINT_NOCASE=1
+# Never taint the root, the home folder, the session or project folder, or a folder above one of them: a copy into
+# them (cp -r secrets .., ln -s X ./) would otherwise taint every later read. Sets nothing; returns 0 when $1 (canonical
+# and absolute) is such a folder.
+taint_protected() {
+  local t=${1%/} f
+  if [ -z "$t" ]; then return 0; fi
+  if [ "$TAINT_NOCASE" -eq 1 ]; then shopt -s nocasematch; fi
+  for f in ${CWD_FORMS[@]+"${CWD_FORMS[@]}"} ${HOME_FORMS[@]+"${HOME_FORMS[@]}"} "${CLAUDE_PROJECT_DIR:-/}"; do
+    taint_canon "${f%/}"
+    case $TAINT_C in
+    "$t" | "$t"/*)
+      shopt -u nocasematch
+      return 0
+      ;;
+    esac
+  done
+  shopt -u nocasematch
+  return 1
+}
+# $1 the path, $2 = copy when secret files are known to be copied there: a destination that may not be tainted
+# (the home, session or project folder) then denies the copy instead of tainting nothing.
+TAINT_SET=$'\n'
+TAINT_TOPS=$'\n'
 taint_add() {
-  local w=${1#$'\005'}
+  local w=${1#$'\005'} c
   case $w in
   '' | /dev/* | - | *'$'*) return 0 ;;
   esac
   norm_path "$w"
   taint_canon "$NORM_ABS"
-  if [ "$TAINT_C" = / ]; then return 0; fi
-  if [ "${#TAINT[@]}" -lt 32 ]; then
-    TAINT[${#TAINT[@]}]=$TAINT_C
-    if [ -n "$NORM_REL" ] && [ "$NORM_REL" != . ]; then TAINT_SHOW[${#TAINT_SHOW[@]}]=$NORM_REL; else TAINT_SHOW[${#TAINT_SHOW[@]}]=$TAINT_C; fi
+  c=$TAINT_C
+  if [ "$c" = / ] || taint_protected "$c"; then
+    if [ "${2-}" = copy ]; then
+      deny_other "it copies secret files into ${w}, which is the root, home, session or project folder (or a folder above one), so the copy could not be told apart from everything else there. Copy to a folder of its own, or name only the files you need."
+    fi
+    return 0
+  fi
+  shopt -s nocasematch
+  case $TAINT_SET in
+  *$'\n'"$c"$'\n'*)
+    shopt -u nocasematch
+    return 0
+    ;;
+  esac
+  shopt -u nocasematch
+  # fail closed: a copy that cannot be remembered is not allowed
+  if [ "${#TAINT[@]}" -ge 32 ]; then
+    deny_other "the command copies secret files to more than 32 places, more than secret-guard can track. Split it into smaller commands."
+    return 0
+  fi
+  if [ "$STORE_FULL" -eq 1 ] || [ $((STORE_LEN + ${#c} + 1)) -gt "$STORE_BYTES" ]; then
+    deny_other "secret-guard's record of copies made in this session is full (64 KB, about 1000 entries), so another copy of secret files could not be followed. Start a new session, or copy to a folder already used."
+    return 0
+  fi
+  STORE_LEN=$((STORE_LEN + ${#c} + 1))
+  TAINT[${#TAINT[@]}]=$c
+  TAINT_SET=$TAINT_SET$c$'\n'
+  taint_top "$c"
+  case $TAINT_TOPS in
+  *$'\n'"$TAINT_T2"$'\n'*) ;;
+  *)
+    TAINT_TOPS=$TAINT_TOPS$TAINT_T2$'\n'
+    TAINT_NEW_TOPS=$TAINT_NEW_TOPS$TAINT_T2$'\n'
+    ;;
+  esac
+  TAINT_WHEN[${#TAINT_WHEN[@]}]="command"
+  if [ -n "$NORM_REL" ] && [ "$NORM_REL" != . ]; then TAINT_SHOW[${#TAINT_SHOW[@]}]=$NORM_REL; else TAINT_SHOW[${#TAINT_SHOW[@]}]=$c; fi
+  return 0
+}
+# Where a copy of SRC lands for DEST: inside DEST when DEST is an existing folder (cp -r secrets .. makes ../secrets;
+# ln -s X ./ makes ./X's name), or for rsync, unless SRC ends in / (its contents go to DEST). ditto copies a folder's
+# contents into DEST itself. Sets COPY_DEST.
+copy_dest() {
+  local src=${1#$'\005'} dest=${2#$'\005'} base=$3 b
+  COPY_DEST=$dest
+  if [ "$base" = ditto ]; then return 0; fi
+  case $src in */) return 0 ;; esac
+  b=${src%/}
+  b=${b##*/}
+  case $b in '' | . | ..) return 0 ;; esac
+  if [ -d "$dest" ]; then
+    COPY_DEST=${dest%/}/$b
+  elif [ "$base" = rsync ]; then
+    case $dest in */) COPY_DEST=${dest%/}/$b ;; esac
   fi
   return 0
 }
+
+# Session taint store: destinations tainted by earlier calls of the same session (cp -R . /tmp/snap in one call, cat
+# /tmp/snap/.env in the next). One file per session, $CLAUDE_PLUGIN_DATA/taint/<session_id>, in a folder of mode 700:
+# absolute paths only, one per line, appended with a single printf, no duplicates. Only paths are stored, never
+# values. Read whole when non-empty, every entry; nothing is ever dropped: when the store reaches 64 KB (about 1000
+# entries), a command that would add a copy is denied (fail closed), and a larger store (not written by this hook)
+# counts as full. A line that is not an absolute path, is longer than 4096 bytes or holds a
+# control character is ignored. Lookups test the folders above a path against one newline-joined string, so the cost
+# grows with the depth of the path, not with the number of entries. Without a session id or a usable
+# CLAUDE_PLUGIN_DATA (hooks from --settings files get none) the hook quietly keeps the same-command behaviour.
+# session-start.sh removes files older than 7 days.
+SG_STORE=""
+STORE_FULL=0
+STORE_BYTES=65536
+STORE_LEN=0
+TAINT_TOPS_ALL=0
+TAINT_NEW_TOPS=""
+store_load() {
+  local d=${CLAUDE_PLUGIN_DATA:-} content="" tops=""
+  case $d in /?*) ;; *) return 0 ;; esac
+  if [ -z "$SG_SID" ]; then return 0; fi
+  SG_STORE=${d%/}/taint/$SG_SID
+  if [ -L "$SG_STORE" ] || [ ! -s "$SG_STORE" ] || [ ! -f "$SG_STORE" ]; then return 0; fi
+  # one read of the whole file ($(<) reads it in blocks; the read builtin would take a byte per system call): lookups
+  # match whole lines between newlines, so a line that is not an absolute path can never match one
+  content=$(<"$SG_STORE") || content=""
+  STORE_LEN=${#content}
+  if [ "$STORE_LEN" -gt "$STORE_BYTES" ]; then STORE_FULL=1; fi
+  TAINT_SET=$'\n'$content$'\n'
+  # the first two folders of every entry (/tmp/snap), written next to it: a path under none of them is not looked
+  # up at all. Without that file every lookup scans the whole store.
+  if [ -f "$SG_STORE.tops" ] && [ ! -L "$SG_STORE.tops" ]; then
+    tops=$(<"$SG_STORE.tops") || tops=""
+    TAINT_TOPS=$'\n'$tops$'\n'
+  else
+    TAINT_TOPS_ALL=1
+  fi
+  return 0
+}
+# Append the destinations tainted by this call (after it is allowed or asked about; a denied call copies nothing).
+store_save() {
+  local i=0 out=""
+  if [ -z "$SG_STORE" ] || [ "${#TAINT[@]}" -le "$i" ]; then return 0; fi
+  while [ "$i" -lt "${#TAINT[@]}" ]; do
+    out="$out${TAINT[i]}"$'\n'
+    i=$((i + 1))
+  done
+  umask 077
+  # CLAUDE_PLUGIN_DATA exists (Claude Code creates it): only taint/ is made here, with mode 700
+  if [ ! -d "${SG_STORE%/*}" ]; then mkdir -m 700 "${SG_STORE%/*}" 2>/dev/null || return 0; fi
+  if [ -L "$SG_STORE" ] || [ -L "${SG_STORE%/*}" ]; then return 0; fi
+  if [ -L "$SG_STORE.tops" ]; then return 0; fi
+  # the tops first: a reader that sees an entry always finds its top (a missing top would skip a lookup)
+  printf '%s' "$TAINT_NEW_TOPS" 2>/dev/null >>"$SG_STORE.tops" || return 0
+  printf '%s' "$out" 2>/dev/null >>"$SG_STORE" || true
+  return 0
+}
+# The first folder (TAINT_T1) and the first two folders (TAINT_T2) of the absolute path $1.
+taint_top() {
+  local x=${1#/} y
+  TAINT_T1=/${x%%/*}
+  y=${x#*/}
+  if [ "$y" = "$x" ]; then TAINT_T2=$TAINT_T1; else TAINT_T2=$TAINT_T1/${y%%/*}; fi
+}
+# The entry for tainted path $1 in SG_HIT.
+taint_show() {
+  local x k=0
+  shopt -s nocasematch
+  for x in ${TAINT[@]+"${TAINT[@]}"}; do
+    if [[ $x == "$1" ]]; then
+      shopt -u nocasematch
+      SG_HIT="${TAINT_SHOW[k]} (it holds a copy of secret files or of a stored secret, made earlier in this ${TAINT_WHEN[k]})"
+      return 0
+    fi
+    k=$((k + 1))
+  done
+  shopt -u nocasematch
+  SG_HIT="$1 (it holds a copy of secret files or of a stored secret, made earlier in this session)"
+}
 # Is NORM_ABS (set by norm_path) a tainted path or under one? Sets SG_HIT.
 taint_hit_norm() {
-  local x k=0
+  local a
   taint_canon "$NORM_ABS"
-  for x in "${TAINT[@]}"; do
-    case $TAINT_C in
-    "$x" | "$x"/*)
-      SG_HIT="${TAINT_SHOW[k]} (it holds a copy of secret files or of a stored secret, made earlier in this command)"
+  a=${TAINT_C%/}
+  taint_top "$a"
+  shopt -s nocasematch
+  if [ "$TAINT_TOPS_ALL" -eq 0 ]; then
+    case $TAINT_TOPS in
+    *$'\n'"$TAINT_T1"$'\n'* | *$'\n'"$TAINT_T2"$'\n'*) ;;
+    *)
+      shopt -u nocasematch
+      return 1
+      ;;
+    esac
+  fi
+  while [ -n "$a" ]; do
+    case $TAINT_SET in
+    *$'\n'"$a"$'\n'*)
+      shopt -u nocasematch
+      taint_show "$a"
       return 0
       ;;
     esac
-    k=$((k + 1))
+    case $a in */*) a=${a%/*} ;; *) break ;; esac
   done
+  shopt -u nocasematch
+  return 1
+}
+# Does a recursive search of the folder $1 reach a tainted path (grep -r X /tmp when /tmp/snap is tainted)? Sets SG_HIT.
+taint_under() {
+  local t x
+  if [ "$TAINT_SET" = $'\n' ]; then return 1; fi
+  norm_path "$1"
+  taint_canon "$NORM_ABS"
+  t=${TAINT_C%/}
+  shopt -s nocasematch
+  case $TAINT_SET in
+  *$'\n'"$t"/*)
+    x=${TAINT_SET#*$'\n'"$t"/}
+    x=$t/${x%%$'\n'*}
+    case $x in *$'\n'*) x=$t ;; esac
+    shopt -u nocasematch
+    taint_show "$x"
+    return 0
+    ;;
+  esac
+  shopt -u nocasematch
   return 1
 }
 
@@ -378,7 +569,7 @@ path_hit_any() {
     t=$NORM_ABS
   fi
   if [ "$t" != "$w" ] && sg_path_hit "$t" path; then return 0; fi
-  if [ "${#TAINT[@]}" -gt 0 ] && taint_hit_norm; then return 0; fi
+  if [ "$TAINT_SET" != $'\n' ] && taint_hit_norm; then return 0; fi
   if [ "$dir" = dir ] && { [ -d "$NORM_ABS" ] || is_secret_dir_name "$NORM_ABS"; }; then
     if sg_path_hit "${t%/}/" path; then return 0; fi
   fi
@@ -442,6 +633,7 @@ arg_hit() {
   case $w in
   */*) if [ -d "$w" ] && sg_path_hit "$w/" path; then return 0; fi ;;
   esac
+  if hardlink_hit "$w"; then return 0; fi
   return 1
 }
 
@@ -655,12 +847,17 @@ zsh_glob_check() {
 # Expand a glob the way the shell would, but only inside the session directory: relative patterns without ..,
 # at most three path components, at most 500 results. Anything else is checked as literal text only.
 glob_hit() {
-  local pat=$1 f k=0 slashes
+  local pat=$1 f fa k=0 slashes here=$PWD base=""
   case $pat in
   /* | \~* | *..* | '$'*) return 2 ;;
   esac
   slashes=${pat//[!\/]/}
-  if [ "${#slashes}" -gt 2 ]; then return 2; fi
+  if [ "${#slashes}" -gt 4 ]; then return 2; fi
+  # after a literal cd the pattern is relative to the new folder
+  if [ "$CMD_BASE" != "$PWD" ]; then
+    if [ "$CMD_BASE_UNKNOWN" -eq 1 ] || ! CDPATH='' cd -- "$CMD_BASE" 2>/dev/null; then return 2; fi
+    base=$CMD_BASE
+  fi
   local IFS=
   local -a ex
   set +f
@@ -673,12 +870,18 @@ glob_hit() {
   set -f
   # bash 3.2 joins ${a[@]+"${a[@]}"} when IFS is empty: restore it before iterating
   unset IFS
+  if [ -n "$base" ]; then CDPATH='' cd -- "$here" || sg_fail "could not return to the session directory; blocking"; fi
+  # a deep pattern that matched nothing here is still matched as a pattern (glob_pattern_hit)
+  if [ "${#ex[@]}" -eq 0 ] && [ "${#slashes}" -gt 2 ]; then return 2; fi
   for f in ${ex[@]+"${ex[@]}"}; do
     k=$((k + 1))
     if [ "$k" -gt 500 ]; then break; fi
-    if sg_path_hit "$f" path; then return 0; fi
-    if link_hit "$f"; then return 0; fi
-    if [ -d "$f" ] && sg_path_hit "$f/" path; then return 0; fi
+    fa=$f
+    if [ -n "$base" ]; then fa=$base/$f; fi
+    if sg_path_hit "$f" path || { [ -n "$base" ] && sg_path_hit "$fa" path; }; then return 0; fi
+    if link_hit "$fa"; then return 0; fi
+    if [ -d "$fa" ] && sg_path_hit "$fa/" path; then return 0; fi
+    if hardlink_hit "$f"; then return 0; fi
   done
   return 1
 }
@@ -775,7 +978,7 @@ var_hit() {
 
 # Inline interpreter code: environment access or a secret path anywhere in it.
 code_check() {
-  local code=$1 lang=$2
+  local code=$1 lang=$2 x
   shopt -u nocasematch
   if [ "$lang" = jq ]; then
     if sg_match "$RE_JQCODE" "$code"; then deny_code jq "environment variables"; fi
@@ -785,7 +988,95 @@ code_check() {
     deny_code "$lang" "environment variables"
     return 0
   fi
-  if sg_path_hit "$code" text; then deny_code "$lang" "$SG_HIT"; fi
+  if sg_path_hit "$code" text; then
+    deny_code "$lang" "$SG_HIT"
+    return 0
+  fi
+  # adjacent string literals joined ('.e'+'nv', '.e' 'nv') and escapes decoded (\x2e, \056, \u002e)
+  case $code in
+  *\\[xu0-7]* | *[\'\"]*+*[\'\"]* | *[\'\"][[:space:]]*[\'\"]*)
+    code_fold "$code"
+    if [ "$FOLDED" != "$code" ] && sg_path_hit "$FOLDED" text; then
+      deny_code "$lang" "$SG_HIT (spelled with joined strings or escapes)"
+      return 0
+    fi
+    ;;
+  esac
+  if [ -n "${RE_CODE_OBF:-}" ] && sg_match "$RE_CODE_OBF" "$code"; then
+    deny_code "$lang" "a file name or code built at run time (character codes, joined parts, hex, base64 or a reversed string), which cannot be checked"
+    return 0
+  fi
+  # an obfuscation primitive (chr, reversal, decoding, %c) inside the argument of a call that opens a file or runs
+  # code, or assigned to a name that such a call is given
+  if [ -n "${RE_CODE_SINKPRIM:-}" ] && sg_match "$RE_CODE_PRIM" "$code"; then
+    if sg_match "$RE_CODE_SINKPRIM" "$code" || code_sinkvar_hit "$code"; then
+      deny_code "$lang" "a value built at run time (character codes, reversal, decoding or format tricks) that is given to a call that opens a file or runs a command, so what it opens or runs cannot be checked"
+      return 0
+    fi
+  fi
+  # the literal paths of read calls: copies made earlier (taint store) and hard links to secret files
+  read_literals "$code"
+  for x in ${READ_LITS[@]+"${READ_LITS[@]}"}; do
+    if path_hit_any "$x" || hardlink_hit "$x"; then
+      deny_code "$lang" "$SG_HIT"
+      return 0
+    fi
+  done
+  case $code in
+  *pyperclip.paste* | *clipboard.paste* | *clipboard.readText* | *Get-Clipboard* | *pbpaste*)
+    ask_clipboard "$lang code that reads the clipboard"
+    ;;
+  *"the clipboard"*)
+    case $code in *"set the clipboard"*) ;; *) ask_clipboard "$lang code that reads the clipboard" ;; esac
+    ;;
+  esac
+  return 0
+}
+
+# f=chr(46)+'env'; open(f): a sink called on a plain name that is assigned from a primitive. At most 4 sink calls.
+code_sinkvar_hit() {
+  local t=$1 v guard=0 re
+  if [ "${#t}" -gt "$SG_BIG" ]; then return 1; fi
+  while [[ $t =~ $RE_CODE_SINKVAR ]] && [ "$guard" -lt 4 ]; do
+    guard=$((guard + 1))
+    v=${BASH_REMATCH[${#BASH_REMATCH[@]} - 1]}
+    t=${t#*"${BASH_REMATCH[0]}"}
+    re="(^|[^A-Za-z0-9_.])${v}[[:space:]]*(=|\\+=)([^=;][^;]*)?($RE_CODE_PRIM)"
+    if [[ $1 =~ $re ]]; then return 0; fi
+  done
+  return 1
+}
+
+# Fold inline code for the path check: remove the quote-plus-quote between adjacent string literals and decode \xHH,
+# \u00HH and \NNN escapes of printable characters (others become ?). Sets FOLDED. Long code goes through sed (linear).
+code_fold() {
+  local t=$1 re h ch guard=0
+  if [ "${#t}" -gt "$SG_BIG" ]; then
+    t=$(printf '%s' "$t" | sed -e "s/['\"][[:space:]]*+[[:space:]]*['\"]//g" -e "s/['\"][[:space:]][[:space:]]*['\"]//g" 2>/dev/null) || t=$1
+    FOLDED=$t
+    return 0
+  fi
+  re="['\"][[:space:]]*[+]?[[:space:]]*['\"]"
+  while [[ $t =~ $re ]] && [ "$guard" -lt 64 ]; do
+    t=${t/"${BASH_REMATCH[0]}"/}
+    guard=$((guard + 1))
+  done
+  guard=0
+  re='\\(x([0-9a-fA-F]{2})|u00([0-7][0-9a-fA-F])|([0-3][0-7][0-7]))'
+  while [[ $t =~ $re ]] && [ "$guard" -lt 128 ]; do
+    guard=$((guard + 1))
+    h=${BASH_REMATCH[2]}${BASH_REMATCH[3]}
+    if [ -n "$h" ]; then
+      # shellcheck disable=SC2059 # the escape is the format: two hex digits, matched above
+      printf -v ch "\\x$h"
+    else
+      # shellcheck disable=SC2059 # three octal digits, matched above
+      printf -v ch "\\${BASH_REMATCH[4]}"
+    fi
+    case $ch in [[:cntrl:]] | \\ | '' | [![:print:]]) ch='?' ;; esac
+    t=${t/"${BASH_REMATCH[0]}"/$ch}
+  done
+  FOLDED=$t
   return 0
 }
 
@@ -954,8 +1245,18 @@ sweep_hit() {
   esac
   if [ "$t" != / ]; then t=${t%/}; fi
   if [ -z "$t" ]; then t=.; fi
+  # after a literal cd (cd src && grep -rn TODO .) a relative root is under the new folder
+  if [ "$CMD_BASE" != "$PWD" ] && [ "$CMD_BASE_UNKNOWN" -eq 0 ]; then
+    case $t in
+    /* | '$'*) ;;
+    .) t=$CMD_BASE ;;
+    *) t=$CMD_BASE/${t#./} ;;
+    esac
+  fi
   # a root that names a secret file or folder (secrets, .kube, ~/.aws) is a hit whether or not it exists
   if path_hit_any "$t" dir; then return 0; fi
+  # a folder holding a copy of secrets made earlier (the session taint store)
+  if [ "$TAINT_SET" != $'\n' ] && taint_under "$t"; then return 0; fi
   safe_path "$t"
   t=$SAFE_P
   if [ -f "$t" ] || [ -L "$t" ]; then
@@ -1900,7 +2201,13 @@ copy_taint() {
     case $w in *:*) continue ;; esac
     resolve_root "$w"
     if sweep_hit "$ROOT_R"; then
-      case $dest in *:*) ;; *) taint_add "$dest" ;; esac
+      case $dest in
+      *:*) ;;
+      *)
+        copy_dest "$w" "$dest" "$base"
+        taint_add "$COPY_DEST" copy
+        ;;
+      esac
       return 0
     fi
   done
@@ -2272,9 +2579,36 @@ list_file_hit() {
 # the names it prints, plus the targets of tracked symlinks. git runs with the repository's fsmonitor and hooks
 # turned off and the caller's GIT_* variables removed. Without git, or outside a repository, there is nothing to
 # read and nothing is denied.
+# GITLS_MODE ls-tree (git ls-tree -r --name-only REV [PATH...]) or diff (git diff --name-only [--cached] [REV...]) runs
+# that command instead, with only the arguments made of plain revision and path characters, and checks the names.
+GITLS_MODE=ls-files
 gitls_hit() {
-  local out links l
+  local out links l a mode=$GITLS_MODE
+  local -a safe
+  GITLS_MODE=ls-files
   if ! command -v git >/dev/null 2>&1; then return 1; fi
+  if [ "$mode" != ls-files ]; then
+    safe=()
+    for a in "$@"; do
+      case $a in
+      --cached | --staged) if [ "$mode" = diff ]; then safe[${#safe[@]}]=$a; fi ;;
+      -* | *[!A-Za-z0-9_./~^@{}:+-]*) ;;
+      *) safe[${#safe[@]}]=$a ;;
+      esac
+    done
+    if [ "$mode" = ls-tree ]; then
+      out=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT \
+        git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false -C "$CMD_BASE" \
+        ls-tree -r --name-only ${safe[@]+"${safe[@]}"} 2>/dev/null) || return 1
+    else
+      out=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_EXTERNAL_DIFF \
+        git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false -C "$CMD_BASE" \
+        diff --name-only --no-ext-diff --no-textconv ${safe[@]+"${safe[@]}"} 2>/dev/null) || return 1
+    fi
+    if [ -z "$out" ]; then return 1; fi
+    list_hit "$out"
+    return $?
+  fi
   out=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT \
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false -C "$CMD_BASE" \
     ls-files -s -- "$@" 2>/dev/null) || return 1
@@ -2302,7 +2636,9 @@ launcher_skip() {
   sub=${args[k + 1]-}
   LAUNCH_NEXT=-1
   case $name in
-  op | doppler | infisical | teller) if [ "$sub" != run ]; then return 1; fi ;;
+  op | doppler | infisical | teller | phase) if [ "$sub" != run ]; then return 1; fi ;;
+  hcp) if [ "$sub" != vault-secrets ] || [ "${args[k + 2]-}" != run ]; then return 1; fi ;;
+  esc) if [ "$sub" != run ] && { [ "$sub" != env ] || [ "${args[k + 2]-}" != run ]; }; then return 1; fi ;;
   aws-vault | chamber | direnv | berglas | ksm) if [ "$sub" != exec ]; then return 1; fi ;;
   railway | bws) if [ "$sub" != run ]; then return 1; fi ;;
   sops) if [ "$sub" != exec-env ] && [ "$sub" != exec-file ]; then return 1; fi ;;
@@ -2369,7 +2705,9 @@ launcher_skip() {
     *)
       j=$((k + 1))
       case $name in
-      op | doppler | infisical | teller | berglas | ksm | railway | bws) j=$((k + 2)) ;;
+      op | doppler | infisical | teller | berglas | ksm | railway | bws | phase) j=$((k + 2)) ;;
+      hcp) j=$((k + 3)) ;;
+      esc) if [ "$sub" = env ]; then j=$((k + 4)); else j=$((k + 3)); fi ;;
       esac
       while [ "$j" -lt "$n" ] && [[ ${args[j]} == -* ]]; do j=$((j + 1)); done
       ;;
@@ -2382,9 +2720,213 @@ launcher_skip() {
   return 0
 }
 
+# "X [sub...] run|exec [opts...] -- CMD" of a tool that is not a package runner (uv run -- env, kubectl exec pod -- env,
+# hcp vault-secrets run -- cmd): sets LAUNCH_NEXT to the index of CMD. Package runners (npm run test -- env) pass the
+# words after "--" to a script as arguments, so they are not launchers. Without "--" nothing is assumed (a documented
+# limit). Uses args/n of segment().
+generic_launcher() {
+  local name=$1 k=$2 j r=-1 dd=-1 sub x
+  LAUNCH_NEXT=-1
+  j=$((k + 1))
+  # package managers' own options before the subcommand (pnpm -r --filter web exec CMD)
+  case $name in
+  pnpm | npm | yarn | bun)
+    while [ "$j" -lt "$n" ]; do
+      case ${args[j]#$'\005'} in
+      --filter | -F | -C | --dir | --prefix | -w | --workspace | --cwd) j=$((j + 2)) ;;
+      -*) j=$((j + 1)) ;;
+      *) break ;;
+      esac
+    done
+    k=$((j - 1))
+    ;;
+  esac
+  sub=${args[k + 1]-}
+  sub=${sub#$'\005'}
+  # commands given as a string (shell_check), and launchers named by themselves
+  case $name/$sub in
+  pnpm/dlx | yarn/dlx | npm/x | npm/exec)
+    x=$((k + 2))
+    while [ "$x" -lt "$n" ]; do
+      case ${args[x]#$'\005'} in
+      -c | --call)
+        shell_check "${args[x + 1]-}" 0 $((depth + 1))
+        return 0
+        ;;
+      --call=*)
+        shell_check "${args[x]#*=}" 0 $((depth + 1))
+        return 0
+        ;;
+      esac
+      x=$((x + 1))
+    done
+    ;;
+  nix-shell/* | devbox/shell)
+    x=$((k + 1))
+    while [ "$x" -lt "$n" ]; do
+      case ${args[x]#$'\005'} in
+      --run | --command)
+        shell_check "${args[x + 1]-}" 0 $((depth + 1))
+        return 0
+        ;;
+      esac
+      x=$((x + 1))
+    done
+    return 1
+    ;;
+  nodemon/*)
+    x=$((k + 1))
+    while [ "$x" -lt "$n" ]; do
+      case ${args[x]#$'\005'} in
+      --exec | -x)
+        shell_check "${args[x + 1]-}" 0 $((depth + 1))
+        return 0
+        ;;
+      esac
+      x=$((x + 1))
+    done
+    return 1
+    ;;
+  yarn/node)
+    # yarn node -e CODE runs node
+    LAUNCH_NEXT=$((k + 1))
+    return 0
+    ;;
+  bun/run)
+    case " ${args[*]:k+2} " in
+    *" --bun "*) ;;
+    *) return 1 ;;
+    esac
+    ;;
+  esac
+  # tools that run a command given right after their subcommand: uv run CMD, poetry run CMD, npm exec CMD, ...
+  case $name/$sub in
+  uv/tool)
+    if [ "${args[k + 2]#$'\005'}" != run ]; then return 1; fi
+    k=$((k + 1))
+    sub=run
+    ;;
+  esac
+  case $name/$sub in
+  uvx/* | entr/* | asdf/exec | devbox/run | npm/x | pnpm/dlx | yarn/dlx | bun/run)
+    case $name in
+    uvx | entr) j=$((k + 1)) ;;
+    *) j=$((k + 2)) ;;
+    esac
+    launcher_suffix_scan "$j"
+    if [ -n "$DENY" ]; then return 0; fi
+    while [ "$j" -lt "$n" ]; do
+      case ${args[j]#$'\005'} in
+      --) j=$((j + 1)) && break ;;
+      --from | --with | -p | --package | --python) j=$((j + 2)) ;;
+      -*) j=$((j + 1)) ;;
+      *) break ;;
+      esac
+    done
+    if [ "$j" -lt "$n" ]; then
+      LAUNCH_NEXT=$j
+      return 0
+    fi
+    return 1
+    ;;
+  esac
+  case $name/$sub in
+  uv/run | poetry/run | pdm/run | hatch/run | pipenv/run | rye/run | pixi/run | conda/run | npm/exec | pnpm/exec | \
+    yarn/exec | bundle/exec | bun/x | mise/x | mise/exec | nix/develop | nix/shell | nix/run | envchain/* | watchexec/*)
+    case $name in
+    envchain | watchexec) j=$((k + 1)) ;;
+    *) j=$((k + 2)) ;;
+    esac
+    # a dump or a printer anywhere after it is denied whatever the options are
+    launcher_suffix_scan "$j"
+    if [ -n "$DENY" ]; then return 0; fi
+    case $name in
+    mise | watchexec | nix)
+      # the command follows "--" (mise, watchexec) or -c/--command (nix develop, nix shell)
+      while [ "$j" -lt "$n" ]; do
+        x=${args[j]#$'\005'}
+        j=$((j + 1))
+        case $name/$x in
+        */-- | nix/-c | nix/--command)
+          if [ "$j" -lt "$n" ]; then LAUNCH_NEXT=$j; fi
+          return 0
+          ;;
+        esac
+      done
+      return 1
+      ;;
+    esac
+    while [ "$j" -lt "$n" ]; do
+      x=${args[j]#$'\005'}
+      case $x in
+      --)
+        j=$((j + 1))
+        break
+        ;;
+      -c | --call)
+        if [ "$name" = npm ] || [ "$name" = pnpm ]; then
+          shell_check "${args[j + 1]-}" 0 $((depth + 1))
+          return 0
+        fi
+        j=$((j + 2))
+        ;;
+      --with | --python | -p | --project | --directory | --env-file | --extra | --group | --package | --index | -n | \
+        --name | --prefix | -e | --environment | --manifest-path | -C | -P | --with-requirements | --from)
+        j=$((j + 2))
+        ;;
+      -*) j=$((j + 1)) ;;
+      *) break ;;
+      esac
+    done
+    if [ "$name" = envchain ]; then
+      # envchain [options] NAMESPACE COMMAND
+      j=$((j + 1))
+    fi
+    if [ "$j" -lt "$n" ]; then
+      LAUNCH_NEXT=$j
+      return 0
+    fi
+    return 1
+    ;;
+  esac
+  # any other "X ... run|exec ... -- CMD"; a package runner's "run SCRIPT -- ARGS" passes ARGS to a script
+  j=$((k + 1))
+  while [ "$j" -lt "$n" ]; do
+    if [ "${args[j]#$'\005'}" = -- ]; then
+      dd=$j
+      break
+    fi
+    j=$((j + 1))
+  done
+  if [ "$dd" -lt 0 ] || [ $((dd + 1)) -ge "$n" ]; then return 1; fi
+  j=$((k + 1))
+  while [ "$j" -lt "$dd" ]; do
+    case ${args[j]#$'\005'} in
+    run | exec | run-script | x)
+      r=$j
+      break
+      ;;
+    esac
+    j=$((j + 1))
+  done
+  if [ "$r" -lt 0 ]; then return 1; fi
+  case ${args[r]#$'\005'} in
+  run | run-script)
+    case $name in
+    npm | pnpm | yarn | bun | cargo | go | make | gmake | gradle | gradlew | mvn | mvnw | dotnet | swift | flutter | dart | \
+      deno | mix | rake | nx | turbo | lerna | rush | just | task | bazel | bazelisk | sbt | lein | stack | cabal | \
+      composer | pipx | npm-run-all | run-s | run-p) return 1 ;;
+    esac
+    ;;
+  esac
+  case $name in git) return 1 ;; esac
+  LAUNCH_NEXT=$((dd + 1))
+  return 0
+}
+
 # ls / fd: remember what a following "| xargs <reader>" would receive (pipe_* locals of shell_check).
 lister_roots() {
-  local name=$1 w hidden=0 rec=0 took=0 fdexec=0 fdcmd="" endopt=0
+  local name=$1 w hidden=0 rec=0 took=0 fdexec=0 fdcmd="" endopt=0 skipnext=0
   shift
   pipe_roots=()
   pipe_names=()
@@ -2427,6 +2969,23 @@ lister_roots() {
       esac
       rec=1
       ;;
+    du | gdu | tree)
+      # du lists every file it measures, hidden ones too; tree is recursive and shows hidden files with -a
+      case $name in du | gdu) hidden=1 ;; esac
+      rec=1
+      case $w in
+      -L | -P | -I | --filelimit | -d | --max-depth | -B | --block-size | -t | --threshold | --exclude | -X) skipnext=1 ;;
+      -*) case $name/$w in tree/-*a*) hidden=1 ;; esac ;;
+      *)
+        if [ "$skipnext" -eq 1 ]; then
+          skipnext=0
+        else
+          pipe_roots[${#pipe_roots[@]}]=$w
+        fi
+        ;;
+      esac
+      continue
+      ;;
     *)
       case $w in
       --all | --almost-all) hidden=1 ;;
@@ -2441,6 +3000,13 @@ lister_roots() {
       ;;
     esac
   done
+  case $name in
+  du | gdu)
+    hidden=1
+    rec=1
+    ;;
+  tree) rec=1 ;;
+  esac
   if [ "${#pipe_roots[@]}" -eq 0 ]; then pipe_roots=(.); fi
   pipe_nohidden=1
   if [ "$hidden" -eq 1 ]; then pipe_nohidden=0; fi
@@ -2494,6 +3060,67 @@ launcher_suffix_scan() {
   return 0
 }
 
+# Generic reveal flags of secret-manager CLIs (pulumi stack output --show-secrets, vault-like --decrypt): an option
+# word of the command, before any "--". A quoted phrase holding the flag is one word with spaces (git commit -m "add
+# --reveal"), so it never matches; echo/printf and search tools take it as text.
+reveal_flag() {
+  local base=$1 w
+  shift
+  case $base in
+  echo | printf | print | write-output | write-host | grep | egrep | fgrep | zgrep | ggrep | rg | ag | ack | ug | ugrep | \
+    sed | gsed | awk | gawk | man | help | git) return 1 ;;
+  # build and test tools whose flags of the same name mean something else (jest --no-mask)
+  jest | vitest | mocha | pytest | karma | playwright | cypress | eslint | prettier | tsc | webpack | vite | next | \
+    cargo | go | make | npm | pnpm | yarn | bun | node | deno | python | python3 | ruby | java | mvn | gradle | dotnet | \
+    qpdf | pdftk | mutool | ffmpeg) return 1 ;;
+  esac
+  for w in "$@"; do
+    w=${w#$'\005'}
+    case $w in
+    --) return 1 ;;
+    # --show-secrets=false and the like turn the flag off
+    --*=false | --*=0 | --*=no | --*=off | --*=False | --*=FALSE) ;;
+    --show-secret | --show-secrets | --reveal | --with-decryption | --plaintext | --unmask | --show-values | --no-mask | \
+      --show-secret=* | --show-secrets=* | --reveal=* | --with-decryption=* | --plaintext=* | --unmask=* | \
+      --show-values=* | --no-mask=*)
+      return 0
+      ;;
+    esac
+  done
+  return 1
+}
+
+# A decryption tool run to decrypt (gpg -d, age -d, sops -d, ansible-vault decrypt|view, openssl enc -d, openssl
+# smime|cms|pkeyutl -decrypt): it prints the plaintext unless it writes a file. Sets DEC_OUT (the -o/--output/-out
+# file, if any) and DEC_INPLACE=1 for ansible-vault decrypt without --output (the files are decrypted in place).
+decrypt_tool() {
+  local base=$1 w dec=0 prev="" sub=""
+  shift
+  DEC_OUT=""
+  DEC_INPLACE=0
+  case $base in
+  gpg | gpg2 | age | rage | sops | ansible-vault | openssl) ;;
+  *) return 1 ;;
+  esac
+  for w in "$@"; do
+    w=${w#$'\005'}
+    case $prev in
+    -o | --output | -out) DEC_OUT=$w ;;
+    esac
+    prev=$w
+    case $base/$w in
+    gpg/-d | gpg/--decrypt | gpg2/-d | gpg2/--decrypt | age/-d | age/--decrypt | rage/-d | rage/--decrypt | sops/-d | \
+      sops/--decrypt | sops/decrypt | openssl/-decrypt) dec=1 ;;
+    ansible-vault/decrypt | ansible-vault/view) if [ -z "$sub" ]; then sub=$w && dec=1; fi ;;
+    openssl/-d) [ "${1-}" = enc ] && dec=1 ;;
+    */--output=*) DEC_OUT=${w#*=} ;;
+    esac
+  done
+  if [ "$dec" -eq 0 ]; then return 1; fi
+  if [ "$base/$sub" = ansible-vault/decrypt ] && [ -z "$DEC_OUT" ]; then DEC_INPLACE=1; fi
+  return 0
+}
+
 # "pass NAME", "pass show NAME" and "pass grep" print secrets; pass ls/insert/generate/... do not.
 pass_prints() {
   local a
@@ -2536,6 +3163,263 @@ pipe_consumer() {
   return 0
 }
 
+ask_clipboard() {
+  ask "secret-guard: \"$1\" prints the clipboard, which may hold a copied password or token. Approve only if you know what is on it."
+}
+
+# A script file or build recipe that is run directly: python3 x.py, ./x.sh, bash x.sh, make target. A regular file of
+# at most 64 KB (read with the read builtin, no process) is scanned, and the call asks (never denies) when a line
+# prints the whole environment (env-dump.txt, kind scriptdump) or reads a secret file (a reader on the same line as a
+# blocked path). Loading a secret file is fine (. ./.env, source .env, load_dotenv(), --env-file, include .env), and
+# so is copying a template to it (cp .env.example .env). A larger file, or code the script reaches some other way,
+# is not checked: the sandbox is the boundary there.
+RE_SCRIPT_READCALL="(open|readFile|readFileSync|read_text|read_bytes|fopen|file_get_contents|File\\.read|File\\.open|IO\\.read|IO\\.readlines|createReadStream|Get-Content|copyfile|copy2|copyFileSync)[[:space:]]*\\([[:space:]]*[\"']([^\"']+)[\"']"
+RE_SCRIPT_PATHREAD="Path\\([[:space:]]*[\"']([^\"']+)[\"'][[:space:]]*\\)\\.(read_text|read_bytes|open)"
+RE_SCRIPT_SHREAD='(^|[;&|`]|\$\()[[:space:]]*(sudo[[:space:]]+)?(cat|tac|head|tail|less|more|bat|grep|egrep|rg|sed|awk|cut|sort|base64|xxd|od|strings|curl|wget|nc|scp|rsync|tar|zip|gpg|openssl|tee|cp|jq|yq)[[:space:]]+([^;&|]*)'
+RE_SCRIPT_LOAD='(^|[;&|[:space:]])(source|\.)[[:space:]]|grep[[:space:]]+-[A-Za-z]*q|--env-file|env_file|load_dotenv|dotenv\.config|dotenv_values|dotenv\.load|Dotenv\.load|godotenv|EnvironmentFile|(^|[[:space:]])-?include[[:space:]]|dotenvx?[[:space:]]+(-f|run)|(cp|mv|install)[[:space:]].*\.(example|sample|template|dist)([[:space:]]|$)'
+script_check() {
+  local f=$1 body="" x
+  # a heredoc in the same command may be writing this file (cat > a.py <<EOF ...; python3 a.py): see segment()
+  cl_script_run=1
+  f=${f#$'\005'}
+  if [ "${#cl_decoded[@]}" -gt 0 ]; then
+    norm_path "$f"
+    for x in "${cl_decoded[@]}"; do
+      if [ "$x" = "$NORM_ABS" ]; then
+        deny_other "$f was written from decoded data (base64 -d, xxd -r ...) earlier in this command and is run here, so what it runs cannot be checked. Run the decoded command directly."
+        return 0
+      fi
+    done
+  fi
+  case $f in '' | *'$'* | *'`'*) return 0 ;; esac
+  # installed programs and dependencies are not the project's scripts
+  case $f in
+  /usr/* | /bin/* | /sbin/* | /opt/* | /System/* | /Library/* | /nix/* | /snap/* | */node_modules/* | */.venv/* | \
+    */venv/* | */vendor/* | */site-packages/*)
+    return 0
+    ;;
+  esac
+  case $f in /*) ;; *) f=$CMD_BASE/$f ;; esac
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then return 0; fi
+  IFS= read -r -d '' -n 65537 body <"$f" || true
+  if [ "${#body}" -gt 65536 ] || [ -z "$body" ]; then return 0; fi
+  script_scan "$body" "$1" "${1##*/}"
+}
+# $1 the text, $2 the command for the reason, $3 the file named in the reason
+script_scan() {
+  local body=$1 line k=0 hit
+  if [ -n "${RE_SCRIPT_DUMP:-}" ]; then
+    hit=$(printf '%s\n' "$body" | grep -nE -m 1 -- "$RE_SCRIPT_DUMP" 2>/dev/null) || hit=""
+    if [ -n "$hit" ]; then
+      ask "secret-guard: \"$2\" runs $3, which prints the whole environment (line ${hit%%:*}), so secret values would reach Claude. Approve only if the environment holds no secrets; or print just the variable NAMES (env | cut -d= -f1)."
+      return 0
+    fi
+  fi
+  if ! sg_path_hit "$body" text; then return 0; fi
+  while IFS= read -r line; do
+    k=$((k + 1))
+    if [ "$k" -gt 2000 ]; then break; fi
+    case $line in '' | '#'*) continue ;; esac
+    if [[ $line =~ $RE_SCRIPT_LOAD ]]; then continue; fi
+    if script_line_reads "$line"; then
+      ask "secret-guard: \"$2\" runs $3, which reads $SG_HIT (line $k), so its contents could reach Claude. Approve only if it does not print them; a program can load the file itself without printing it (load_dotenv(), --env-file, source .env)."
+      return 0
+    fi
+  done <<<"$body"
+  return 0
+}
+
+# The literal paths given to read calls in code (at most 8): open('x'), fs.readFileSync("x"), Path('x').read_text().
+# Sets READ_LITS.
+read_literals() {
+  local t=$1 guard=0
+  READ_LITS=()
+  if [ "${#t}" -gt "$SG_BIG" ]; then return 0; fi
+  while [[ $t =~ $RE_SCRIPT_READCALL ]] && [ "$guard" -lt 8 ]; do
+    guard=$((guard + 1))
+    READ_LITS[${#READ_LITS[@]}]=${BASH_REMATCH[2]}
+    t=${t#*"${BASH_REMATCH[0]}"}
+  done
+  t=$1
+  guard=0
+  while [[ $t =~ $RE_SCRIPT_PATHREAD ]] && [ "$guard" -lt 4 ]; do
+    guard=$((guard + 1))
+    READ_LITS[${#READ_LITS[@]}]=${BASH_REMATCH[1]}
+    t=${t#*"${BASH_REMATCH[0]}"}
+  done
+  return 0
+}
+
+# Does a script line read a secret file? A read call on a literal path (open('.env'), fs.readFileSync(".env"),
+# Path('.env').read_text()), or a shell reader command whose arguments name one (cat .env, head -5 secrets/x). A
+# path that is only mentioned (print("copy .env.example to .env"), os.path.exists(".env")) is not a read.
+# Sets SG_HIT.
+script_line_reads() {
+  local args x
+  read_literals "$1"
+  for x in ${READ_LITS[@]+"${READ_LITS[@]}"}; do
+    if sg_path_hit "$x" path; then return 0; fi
+  done
+  if [[ $1 =~ $RE_SCRIPT_SHREAD ]]; then
+    args=${BASH_REMATCH[4]}
+    args=${args%%>*}
+    if sg_path_hit "$args" text; then return 0; fi
+  fi
+  return 1
+}
+
+# make [-f FILE] [-C DIR] [TARGET...]: the recipes of the targets (the first target when none is named) and of their
+# direct prerequisites are scanned like a script. make -n only prints them.
+make_check() {
+  local w mf="" dir="" sk="" base want=" " first="" body line in=0 recipe="" deps tl t pass
+  local -a tg
+  tg=()
+  for w in "$@"; do
+    w=${w#$'\005'}
+    case $sk in
+    f) mf=$w && sk="" && continue ;;
+    C) dir=$w && sk="" && continue ;;
+    o) sk="" && continue ;;
+    esac
+    case $w in
+    -n | --dry-run | --just-print | --recon | -q | --question | -p | --print-data-base) return 0 ;;
+    -f | --file | --makefile) sk=f ;;
+    -C | --directory) sk=C ;;
+    -I | -o | -W | --include-dir | --old-file | --what-if) sk=o ;;
+    --file=* | --makefile=*) mf=${w#*=} ;;
+    --directory=*) dir=${w#*=} ;;
+    -f?*) mf=${w#-f} ;;
+    -C?*) dir=${w#-C} ;;
+    -*) ;;
+    *=*) ;;
+    *) tg[${#tg[@]}]=$w ;;
+    esac
+  done
+  case $mf$dir in *'$'* | *'`'*) return 0 ;; esac
+  base=$CMD_BASE
+  case $dir in
+  '') ;;
+  /*) base=$dir ;;
+  *) base=$CMD_BASE/$dir ;;
+  esac
+  if [ -n "$mf" ]; then
+    case $mf in /*) ;; *) mf=$base/$mf ;; esac
+  else
+    for w in GNUmakefile makefile Makefile; do
+      if [ -f "$base/$w" ]; then
+        mf=$base/$w
+        break
+      fi
+    done
+  fi
+  if [ -z "$mf" ] || [ ! -f "$mf" ] || [ ! -r "$mf" ]; then return 0; fi
+  IFS= read -r -d '' -n 65537 body <"$mf" || true
+  if [ "${#body}" -gt 65536 ] || [ -z "$body" ]; then return 0; fi
+  for t in ${tg[@]+"${tg[@]}"}; do want="$want$t "; done
+  # two passes: the named targets, then their direct prerequisites
+  for pass in 1 2; do
+    deps=""
+    in=0
+    while IFS= read -r line; do
+      case $line in
+      $'\t'*)
+        if [ "$in" -eq 1 ]; then
+          line=${line#$'\t'}
+          line=${line#[@+-]}
+          line=${line#[@+-]}
+          recipe="$recipe$line"$'\n'
+        fi
+        continue
+        ;;
+      '' | '#'*) continue ;;
+      esac
+      in=0
+      if [[ $line =~ ^([^[:space:]#=:][^:=]*)::?([^=].*)?$ ]]; then
+        tl=" ${BASH_REMATCH[1]} "
+        w=${BASH_REMATCH[2]-}
+        if [ "$want" = " " ] && [ -z "$first" ]; then
+          case $tl in " ."*) ;; *) first=$tl && want=$tl ;; esac
+        fi
+        for t in $tl; do
+          case $want in
+          *" $t "*)
+            in=1
+            # an inline recipe after ;
+            case $w in *';'*) recipe="$recipe${w#*;}"$'\n' && w=${w%%;*} ;; esac
+            deps="$deps $w"
+            break
+            ;;
+          esac
+        done
+      fi
+    done <<<"$body"
+    if [ "$pass" -eq 1 ]; then
+      want=" "
+      for t in $deps; do
+        case $t in *'$'* | *'%'*) ;; *) want="$want$t " ;; esac
+      done
+      if [ "$want" = " " ]; then break; fi
+      first=x
+    fi
+  done
+  if [ -n "$recipe" ]; then script_scan "$recipe" "make${tg[*]:+ ${tg[*]}}" "a recipe in ${mf##*/}"; fi
+  return 0
+}
+
+# Commands whose output names the hook models when it reaches "| xargs <reader>": listers (their roots are swept),
+# echo/printf and other commands whose arguments are checked, readers of list files, and filters.
+known_producer() {
+  case $1 in
+  echo | printf | print | cat | tac | head | tail | sort | uniq | cut | grep | egrep | fgrep | zgrep | ggrep | rg | ag | \
+    ack | ug | ugrep | sed | gsed | awk | gawk | mawk | nawk | tr | nl | ls | gls | eza | exa | lsd | fd | fdfind | find | \
+    gfind | du | gdu | tree | stat | gstat | seq | basename | dirname | realpath | readlink | paste | column | tee | \
+    'git ls-files' | 'git ls-tree' | 'git diff') return 0 ;;
+  esac
+  return 1
+}
+
+# What a constant echo or printf in a $(...) prints: printf's format applied by bash's own printf -v (no process; a
+# width or precision of 4 or more digits, or *, is not run), echo's words joined (escapes decoded with -e). Trailing
+# newlines removed, as a substitution does. Sets ECHO_OUT; returns 1 when the output is not known.
+echo_decode() {
+  local base=$1 fmt e=0 w
+  shift
+  ECHO_OUT=""
+  case $base in
+  printf)
+    fmt=${1-}
+    if [ "$fmt" = -- ]; then
+      shift
+      fmt=${1-}
+    fi
+    case $fmt in -v | -*) return 1 ;; esac
+    if [ "$#" -gt 0 ]; then shift; fi
+    if [[ $fmt =~ %[-+\ 0#]*([0-9]{4,}|\*)|%[-+\ 0#0-9]*\.([0-9]{4,}|\*) ]]; then return 1; fi
+    # shellcheck disable=SC2059 # the command's own format, run by the builtin (no process, widths limited above)
+    printf -v ECHO_OUT -- "$fmt" "$@" 2>/dev/null || return 1
+    ;;
+  echo)
+    while [ "$#" -gt 0 ]; do
+      case $1 in
+      -n | -E) shift ;;
+      -e | -ne | -en) e=1 && shift ;;
+      *) break ;;
+      esac
+    done
+    w=${*-}
+    if [ "$e" -eq 1 ]; then
+      case $w in *%*) return 1 ;; esac
+      printf -v ECHO_OUT '%b' "$w" 2>/dev/null || return 1
+    else
+      ECHO_OUT=$w
+    fi
+    ;;
+  *) return 1 ;;
+  esac
+  while [ "${ECHO_OUT%$'\n'}" != "$ECHO_OUT" ]; do ECHO_OUT=${ECHO_OUT%$'\n'}; done
+  return 0
+}
+
 # ---------------------------------------------------------------- shell commands
 
 PS_MODE=0
@@ -2569,7 +3453,10 @@ shell_check() {
   # pipeline and substitution state
   local pipe_hit=0 pipe_echo="" pipe_decoder=0 subst_hit=0 subst_printer=0 pipe_name="" pipe_nohidden=0 pipe_depth=6
   local loop_var="" loop_name="" loop_nohidden=0 loop_depth=6 subst_echo="" subst_nohidden=0 subst_depth=6 pipe_prn=0
-  local pipe_gitls=0 subst_gitls=0 cl_pipenames=0 cl_read=0
+  local pipe_gitls=0 subst_gitls=0 cl_pipenames=0 cl_read=0 subst_decoder=0 subst_dec_set=0
+  local pipe_gitmode=ls-files subst_gitmode=ls-files pipe_first="" cl_script_run=0 pipe_text=0 pipe_xform=0
+  local -a cl_decoded
+  cl_decoded=()
   local cl_blk="" cl_dump=0 cl_reader=0 cl_expcmd=0 cl_ndata=0 cl_xtrace=""
   local -a cl_unres cl_data cl_prose pipe_gitls_paths subst_gitls_paths pipe_lists subst_lists cl_infiles
   pipe_lists=()
@@ -2602,6 +3489,8 @@ shell_check() {
 # Analyse one tokenizer record. Uses (and updates) the pipeline state locals of shell_check.
 segment() {
   local line=$1 depth=$2 next=$3 ty sep w i n base cmdword c body x
+  local -a seg_taint
+  seg_taint=()
   LIST_CONSUMER=""
   local -a f args rest
   local IFS=$'\037'
@@ -2613,6 +3502,20 @@ segment() {
 
   if [ "$ty" = B ]; then
     body=${f[4]-}
+    # a redaction marker written back over a value through a heredoc (cat > config.env <<EOF ... EOF)
+    case $body in
+    *'[REDACTED:'*)
+      if [[ $body =~ $RE_MARKER_VALUE ]]; then
+        deny_other "a heredoc writes a secret-guard redaction marker (${BASH_REMATCH[0]##*[}) where a value goes. The value it stands for was hidden from Claude, not removed, so writing the marker would replace a real value with a placeholder. Leave that part of the file as it is, or ask the user to edit it."
+        return 0
+      fi
+      ;;
+    esac
+    # a heredoc in a command that also runs a script file (cat > a.py <<EOF ... EOF; python3 a.py): the heredoc may
+    # be that script, so its text gets the script check (bodies come after the segments that use them)
+    if [ "$cl_script_run" -eq 1 ] && [ -z "$ASK" ]; then
+      script_scan "$(printf '%s' "$body" | tr '\036' '\n')" "the command" "a script it writes in a heredoc"
+    fi
     # an unquoted heredoc expands $VARS: a secret-named one would land in the command's input or output
     if [ "${f[3]-1}" = 0 ] && var_hit "$body"; then
       deny_var "heredoc" "$VAR_HIT"
@@ -2646,12 +3549,16 @@ segment() {
 
   if [ "$sep" = N ]; then
     pipe_prn=0
+    pipe_first=""
+    pipe_gitmode=ls-files
     pipe_gitls=0
     pipe_gitls_paths=()
     pipe_lists=()
     pipe_hit=0
     pipe_echo=""
     pipe_decoder=0
+    pipe_text=0
+    pipe_xform=0
     pipe_roots=()
     pipe_names=()
     pipe_name=""
@@ -2710,7 +3617,7 @@ segment() {
 
   # leading assignments, keywords and wrappers
   i=0
-  local xargs=0 j
+  local xargs=0 j glaunch=0
   shopt -s nocasematch
   while [ "$i" -lt "$n" ]; do
     w=${args[i]#$'\005'}
@@ -2790,6 +3697,13 @@ segment() {
           shopt -s nocasematch
           i=$((i + 2))
           ;;
+        --call=*)
+          shopt -u nocasematch
+          shell_check "${args[i]#--call=}" 0 $((depth + 1))
+          if [ -n "$DENY" ]; then return 0; fi
+          shopt -s nocasematch
+          i=$((i + 1))
+          ;;
         -p | --package) i=$((i + 2)) ;;
         -*) i=$((i + 1)) ;;
         *) break ;;
@@ -2810,7 +3724,8 @@ segment() {
         esac
       done
       ;;
-    exec | nohup | stdbuf | caffeinate | unbuffer | chronic | ionice | nice | timeout | gtimeout | arch | script)
+    exec | nohup | stdbuf | caffeinate | unbuffer | chronic | ionice | nice | timeout | gtimeout | arch | script | setsid | \
+      xcrun | flock | runuser | watch)
       # skip the wrapper's own options; those listed per wrapper take a value
       x=$w
       i=$((i + 1))
@@ -2819,8 +3734,11 @@ segment() {
         */--) i=$((i + 1)) && break ;;
         exec/-a | stdbuf/-i | stdbuf/-o | stdbuf/-e | caffeinate/-t | caffeinate/-w | ionice/-c | ionice/-n | \
           ionice/-p | nice/-n | timeout/-s | timeout/-k | gtimeout/-s | gtimeout/-k | arch/-arch | arch/-e | arch/-d | \
-          script/-F | script/-t | script/-T | script/-I | script/-O | script/-B | script/-E | unbuffer/-p) i=$((i + 2)) ;;
-        script/-c | script/--command | script/-[!-]*c)
+          script/-F | script/-t | script/-T | script/-I | script/-O | script/-B | script/-E | unbuffer/-p | xcrun/--sdk | \
+          xcrun/--toolchain | xcrun/-sdk | flock/-w | flock/-E | flock/--timeout | flock/--conflict-exit-code | runuser/-u | \
+          runuser/-g | runuser/-G | runuser/--user | runuser/--group | runuser/-s | runuser/--shell | watch/-n | \
+          watch/--interval | watch/-q | watch/--equexit) i=$((i + 2)) ;;
+        script/-c | script/--command | script/-[!-]*c | flock/-c | flock/--command | runuser/-c | runuser/--command)
           # GNU script -c CMD [FILE]: CMD is a shell command
           shopt -u nocasematch
           shell_check "${args[i + 1]-}" 0 $((depth + 1))
@@ -2836,8 +3754,8 @@ segment() {
         [0-9]*) i=$((i + 1)) ;;
         esac
         ;;
-      script)
-        # BSD script [options] FILE CMD...: the first operand is the typescript file
+      script | flock)
+        # BSD script [options] FILE CMD...: the first operand is the typescript file; flock [options] FILE CMD
         i=$((i + 1))
         ;;
       esac
@@ -2855,14 +3773,34 @@ segment() {
           xargs_file=${args[i]#*=}
           i=$((i + 1))
           ;;
+        -a?*)
+          xargs_file=${args[i]#-a}
+          i=$((i + 1))
+          ;;
         -n | -I | -L | -P | -d | -s | -E | -J | -R | -S) i=$((i + 2)) ;;
         -*) i=$((i + 1)) ;;
         *) break ;;
         esac
       done
+      # xargs -a FILE reads FILE: its words become arguments (xargs -a .env echo prints it)
+      if [ -n "$xargs_file" ] && arg_hit "$xargs_file"; then
+        shopt -u nocasematch
+        deny_path "$SG_HIT"
+        return 0
+      fi
+      # the arguments of a secret-manager CLI come from the input, unseen (echo --show-secrets | xargs pulumi ...)
+      x=${args[i]-}
+      x=${x#$'\005'}
+      x=${x##*/}
+      case $x in
+      pulumi | vault | bao | op | doppler | sops | age | security | infisical | bw | bws | lpass | gopass | chamber | \
+        secret-tool | keepassxc-cli | ksm | berglas | akeyless | conjur | esc | phase | hcp | ansible-vault | dotenvx | pass)
+        ask "secret-guard: xargs supplies the arguments of \"$x\", which can print stored secrets, and secret-guard cannot see them. Approve only if you know what the input holds; otherwise run $x with its arguments written out."
+        ;;
+      esac
       ;;
     op | doppler | aws-vault | dotenv | dotenvx | dotenv-cli | direnv | chamber | infisical | teller | envconsul | summon | \
-      sops | berglas | railway | ksm | bws)
+      sops | berglas | railway | ksm | bws | hcp | esc | phase)
       # secret-injecting launchers are transparent: check the command they run
       if ! launcher_skip "$w" "$i"; then break; fi
       if [ -n "$DENY" ]; then
@@ -2892,7 +3830,19 @@ segment() {
       fi
       i=$j
       ;;
-    *) break ;;
+    *)
+      # any other "X [sub] run|exec ... -- CMD": CMD is checked as the command (package runners excepted)
+      if [ "$glaunch" -lt 4 ] && generic_launcher "$w" "$i"; then
+        glaunch=$((glaunch + 1))
+        if [ -n "$DENY" ] || [ "$LAUNCH_NEXT" -lt 0 ]; then
+          shopt -u nocasematch
+          return 0
+        fi
+        i=$LAUNCH_NEXT
+      else
+        break
+      fi
+      ;;
     esac
   done
   shopt -u nocasematch
@@ -2929,6 +3879,15 @@ segment() {
   base=${base##*/}
   rest=()
   if [ $((i + 1)) -lt "$n" ]; then rest=("${args[@]:i+1}"); fi
+  # the first command of a pipeline: what produces the names a later "| xargs <reader>" reads
+  if [ "$sep" = N ]; then
+    pipe_first=$base
+    if [ "$base" = git ]; then
+      for w in ${rest[@]+"${rest[@]}"}; do
+        case ${w#$'\005'} in -*) ;; *) pipe_first="git ${w#$'\005'}" && break ;; esac
+      done
+    fi
+  fi
   case $base in
   cd | pushd)
     if [ "${#rest[@]}" -eq 0 ]; then
@@ -3043,12 +4002,38 @@ segment() {
     case " $norm " in *" --services "* | *" --volumes "* | *" --profiles "* | *" --images "* | *" --networks "* | *" -q "* | *" --quiet "* | *" --hash "*) listing=1 ;; esac
     ;;
   esac
-  if [ "$listing" -eq 0 ] && { sg_cmd_match PRINTER "$norm" || pass_prints "$lbase" ${rest[@]+"${rest[@]}"}; }; then
+  REVEAL=0
+  DECRYPT=0
+  shopt -u nocasematch
+  if decrypt_tool "$lbase" ${rest[@]+"${rest[@]}"}; then DECRYPT=1; fi
+  shopt -s nocasematch
+  if [ "$listing" -eq 0 ] && { [ "$DECRYPT" -eq 1 ] || sg_cmd_match PRINTER "$norm" ||
+    pass_prints "$lbase" ${rest[@]+"${rest[@]}"} || { reveal_flag "$lbase" ${rest[@]+"${rest[@]}"} && REVEAL=1; }; }; then
     shopt -u nocasematch
+    if [ "$REVEAL" -eq 1 ] && [ -z "$DEC_OUT" ]; then
+      x=""
+      for w in ${rest[@]+"${rest[@]}"}; do
+        case $x in -o | --output | -out) DEC_OUT=${w#$'\005'} ;; esac
+        case $w in --output=*) DEC_OUT=${w#*=} ;; esac
+        x=$w
+      done
+    fi
     if [ "$ty" = C ]; then
       subst_printer=1
     elif [ "$stdout_null" -eq 1 ]; then
       :
+    elif { [ "$REVEAL" -eq 1 ] || [ "$DECRYPT" -eq 1 ]; } && { [ "$stdout_file" -eq 1 ] || [ -n "$DEC_OUT" ]; }; then
+      # decrypted or revealed into a file (gpg -d x.gpg > x, age -d -o f, sops -d --output f): the file now holds it
+      # (tainted after this command's own checks, which name the file)
+      for w in ${f[@]+"${f[@]}"}; do
+        case $w in $'\003'*) seg_taint[${#seg_taint[@]}]=${w#?} ;; esac
+      done
+      if [ -n "$DEC_OUT" ]; then seg_taint[${#seg_taint[@]}]=$DEC_OUT; fi
+    elif [ "$DECRYPT" -eq 1 ] && [ "$DEC_INPLACE" -eq 1 ]; then
+      # ansible-vault decrypt FILE: decrypted in place
+      for w in ${rest[@]+"${rest[@]}"}; do
+        case ${w#$'\005'} in -* | decrypt) ;; *) seg_taint[${#seg_taint[@]}]=$w ;; esac
+      done
     elif [[ $next == ?$'\037'P* ]] && pipe_consumer "$next"; then
       pipe_prn=1
     else
@@ -3144,6 +4129,27 @@ segment() {
 
   # 4. a $(...) feeding this command
   if [[ "${rest[*]-}" == *'$()'* ]] || [[ $cmdword == *'$()'* ]]; then
+    # decoded data (base64 -d, xxd -r, rev) as the operand of a reader, or as code for eval, sh -c or source
+    if [ "$subst_decoder" -eq 1 ] && { is_reader "$lbase" || is_interp "$lbase" || is_shell "$lbase"; }; then
+      shopt -u nocasematch
+      deny_other "a command substitution decodes data (base64 -d, xxd -r, rev) into the arguments of \"$base\", so what it reads or runs cannot be checked. Run the decoded command, or name the file, directly."
+      return 0
+    fi
+    # the text a constant echo/printf substitution prints, put in its place: cat "$(printf '\x2eenv')"
+    if [ "$subst_dec_set" -eq 1 ] && ! is_nonreader "$lbase" && ! is_echo "$lbase"; then
+      for w in ${rest[@]+"${rest[@]}"}; do
+        case $w in
+        *'$()'*)
+          x=${w//'$()'/$subst_echo}
+          if [ "${#x}" -le 1024 ] && arg_hit "$x"; then
+            shopt -u nocasematch
+            deny_other "a command substitution builds the name $SG_HIT for \"$base\" (printf or echo output used as a path). Name the files you need directly, and not secret ones."
+            return 0
+          fi
+          ;;
+        esac
+      done
+    fi
     if [ "$subst_hit" -eq 1 ] && ! is_nonreader "$lbase" && ! is_echo "$lbase"; then
       shopt -u nocasematch
       deny_other "a command substitution passes a secret file name to \"$base\"."
@@ -3156,6 +4162,7 @@ segment() {
     fi
     if [ "$subst_gitls" -eq 1 ] && ! is_nonreader "$lbase" && ! is_echo "$lbase"; then
       shopt -u nocasematch
+      GITLS_MODE=$subst_gitmode
       if gitls_hit ${subst_gitls_paths[@]+"${subst_gitls_paths[@]}"}; then
         deny_other "a command substitution lists $SG_HIT, a file git tracks, for \"$base\" to read."
         return 0
@@ -3198,6 +4205,8 @@ segment() {
     fi
   fi
   if [ "$ty" = S ]; then
+    subst_decoder=0
+    subst_dec_set=0
     subst_gitls=0
     subst_gitls_paths=()
     subst_lists=()
@@ -3210,13 +4219,24 @@ segment() {
 
   # 5. pipeline consumers
   if [ "$sep" = P ]; then
-    if [ "$pipe_decoder" -eq 1 ] && { is_shell "$lbase" || is_interp "$lbase" || [ "$lbase" = eval ] || [ "$lbase" = source ] || [ "$lbase" = . ]; }; then
+    if [ "$pipe_xform" -eq 1 ] && { is_shell "$lbase" || [ "$lbase" = eval ] || [ "$lbase" = source ] || [ "$lbase" = . ] ||
+      [ "$lbase" = ssh ] || [ "$lbase" = at ] || [ "$lbase" = batch ]; }; then
+      shopt -u nocasematch
+      deny_other "text edited in the pipe (sed, awk, tr, cut, rev ...) is run by \"$base\", so the command it runs is not in the command text. Run the command directly."
+      return 0
+    fi
+    # (python3 -m json.tool only pretty-prints its input)
+    if [ "$pipe_decoder" -eq 1 ] && [ " ${rest[*]-} " != " -m json.tool " ] && { is_shell "$lbase" || is_interp "$lbase" ||
+      [ "$lbase" = eval ] || [ "$lbase" = source ] || [ "$lbase" = . ] || [ "$lbase" = ssh ] || [ "$lbase" = at ] ||
+      [ "$lbase" = batch ] ||
+      { [ "$xargs" -eq 1 ] && ! is_nonreader "$lbase" && ! is_echo "$lbase"; }; }; then
       shopt -u nocasematch
       deny_other "decoded data is piped into \"$base\", which cannot be checked. Run the decoded command directly."
       return 0
     fi
-    if [ -n "$pipe_echo" ] && only_options ${rest[@]+"${rest[@]}"}; then
-      if is_shell "$lbase"; then
+    # at and batch run the commands on their input later
+    if [ -n "$pipe_echo" ] && { only_options ${rest[@]+"${rest[@]}"} || [ "$lbase" = at ] || [ "$lbase" = batch ]; }; then
+      if is_shell "$lbase" || [ "$lbase" = at ] || [ "$lbase" = batch ]; then
         shopt -u nocasematch
         shell_check "$pipe_echo" 0 $((depth + 1))
         if [ -n "$DENY" ]; then return 0; fi
@@ -3248,6 +4268,7 @@ segment() {
       done
       if [ "$pipe_gitls" -eq 1 ]; then
         shopt -u nocasematch
+        GITLS_MODE=$pipe_gitmode
         if gitls_hit ${pipe_gitls_paths[@]+"${pipe_gitls_paths[@]}"}; then
           deny_xargs "$SG_HIT (tracked by git)" "$base"
           return 0
@@ -3276,13 +4297,69 @@ segment() {
         SW_LINKTYPE=b
         shopt -s nocasematch
       fi
+      # names from a producer the hook does not model (locate, mdfind, git status, a script): ask
+      if [ -n "$pipe_first" ] && ! known_producer "$pipe_first" && { is_reader "$lbase" || is_interp "$lbase" || is_shell "$lbase"; }; then
+        ask "secret-guard: \"$pipe_first\" produces the file names that \"xargs $base\" reads, and secret-guard cannot tell which files those are. Approve only if they cannot include secret files (.env, keys, credentials); otherwise name the files directly."
+      fi
     fi
   fi
   shopt -u nocasematch
 
-  # 6. per-command rules
-  local tracked=0
+  # 5b. the clipboard (it may hold a copied password or token): ask before printing it; writing to it is fine
   case $lbase in
+  pbpaste | wl-paste | get-clipboard | gcb | termux-clipboard-get) ask_clipboard "$base" ;;
+  xclip)
+    for w in ${rest[@]+"${rest[@]}"}; do
+      case ${w#$'\005'} in -o | -out | -output) ask_clipboard "xclip -o" ;; esac
+    done
+    ;;
+  xsel)
+    # xsel prints the selection with -o, or by default when its input is a terminal
+    x=1
+    if [ -n "$stdin_file" ] || [ "$sep" = P ] || [ "${#hstrings[@]}" -gt 0 ]; then x=0; fi
+    for w in ${rest[@]+"${rest[@]}"}; do
+      w=${w#$'\005'}
+      case $w in
+      -o | --output)
+        x=2
+        break
+        ;;
+      --input | --append | --follow | --clear | --delete | --keep | --exchange) x=0 ;;
+      --*) ;;
+      -*o*)
+        x=2
+        break
+        ;;
+      -*[iafcdkx]*) x=0 ;;
+      esac
+    done
+    if [ "$x" -ge 1 ]; then ask_clipboard "xsel"; fi
+    ;;
+  tmux)
+    case " ${rest[*]-} " in
+    *" show-buffer"* | *" showb"* | *" save-buffer"* | *" saveb"*) ask_clipboard "tmux show-buffer" ;;
+    esac
+    ;;
+  osascript)
+    shopt -s nocasematch
+    for w in ${rest[@]+"${rest[@]}"}; do
+      if [[ $w == *"the clipboard"* ]] && [[ $w != *"set the clipboard"* ]]; then ask_clipboard "osascript the clipboard"; fi
+    done
+    shopt -u nocasematch
+    ;;
+  esac
+
+  # 5c. a script file run directly (./x.sh, scripts/x.py): what it does is checked by script_check
+  case $cmdword in
+  */*) if [ -z "$ASK" ]; then script_check "$cmdword"; fi ;;
+  esac
+
+  # 6. per-command rules
+  local tracked=0 shscript=""
+  case $lbase in
+  make | gmake)
+    make_check ${rest[@]+"${rest[@]}"}
+    ;;
   sh | bash | zsh | dash | ksh | mksh | fish)
     j=0
     while [ "$j" -lt "${#rest[@]}" ]; do
@@ -3299,6 +4376,11 @@ segment() {
         if arg_hit "$w"; then
           deny_path "$SG_HIT"
           return 0
+        fi
+        # bash x.sh: the first operand is the script
+        if [ -z "$shscript" ]; then
+          shscript=$w
+          if [ -z "$ASK" ]; then script_check "$w"; fi
         fi
         ;;
       esac
@@ -3395,13 +4477,26 @@ segment() {
     if [ "$pipe_depth" -lt 1 ]; then pipe_depth=1; fi
     tracked=1
     ;;
-  ls | gls | eza | exa | lsd | fd | fdfind)
+  ls | gls | eza | exa | lsd | fd | fdfind | du | gdu | tree)
     # listers: names only, but a pipe into "xargs <reader>" reads every file they list
     lister_roots "$lbase" ${rest[@]+"${rest[@]}"}
     ;;
   git)
     git_check ${rest[@]+"${rest[@]}"}
     case " ${rest[*]-} " in
+    *" ls-tree "* | *" diff "*"--name-only"* | *" diff "*"--name-status"*)
+      # committed or changed file names: checked against the real list (gitls_hit), run only when a reader follows
+      pipe_gitls=1
+      pipe_gitmode=ls-tree
+      case " ${rest[*]-} " in *" diff "*) pipe_gitmode="diff" ;; esac
+      pipe_gitls_paths=()
+      x=0
+      for w in ${rest[@]+"${rest[@]}"}; do
+        w=${w#$'\005'}
+        if [ "$x" -eq 1 ]; then pipe_gitls_paths[${#pipe_gitls_paths[@]}]=$w; fi
+        case $w in ls-tree | diff) x=1 ;; esac
+      done
+      ;;
     *" ls-files "*)
       # tracked files only, unless untracked (-o) or ignored (-i) files are listed
       case " ${rest[*]-} " in
@@ -3415,6 +4510,7 @@ segment() {
         # tracked files: a committed secret file is listed too, so a reader fed from here is checked against
         # the real list (gitls_hit), run only then
         pipe_gitls=1
+        pipe_gitmode=ls-files
         pipe_gitls_paths=()
         x=0
         for w in ${rest[@]+"${rest[@]}"}; do
@@ -3440,8 +4536,28 @@ segment() {
       esac
     done
     if [ "${#srcs[@]}" -gt 1 ]; then
+      x=${srcs[${#srcs[@]} - 1]}
       unset "srcs[${#srcs[@]}-1]"
       default_args "$lbase" ${srcs[@]+"${srcs[@]}"}
+      # ln with a target computed at run time ($(...), $VAR): the link may point anywhere, so the link name is
+      # treated as a copy of secrets, in this call and later ones of the session
+      if [ "$lbase" = ln ] && [ -z "$DENY" ]; then
+        for w in ${srcs[@]+"${srcs[@]}"}; do
+          # $PWD and $HOME are known (norm_path resolves them); anything else is computed
+          j=${w//\$\{PWD\}/}
+          j=${j//\$PWD/}
+          j=${j//\$\{HOME\}/}
+          j=${j//\$HOME/}
+          case $j in
+          *'$'*)
+            # a link into a folder is named after the target: when that name is computed too, it is not known
+            copy_dest "$w" "$x" ln
+            case $COPY_DEST in *'$'*) ;; *) taint_add "$COPY_DEST" ;; esac
+            break
+            ;;
+          esac
+        done
+      fi
     fi
     settings_writer_check "$lbase" ${rest[@]+"${rest[@]}"}
     case $lbase in
@@ -3486,6 +4602,28 @@ segment() {
     if is_echo "$lbase"; then
       pipe_echo=${rest[*]-}
       pipe_echo=${pipe_echo//$'\005'/}
+      # echo 'API_KEY=[REDACTED:...]' > config.env: a redaction marker written back over a value
+      if [ "$stdout_file" -eq 1 ]; then
+        for w in ${f[@]+"${f[@]}"}; do
+          case $w in
+          $'\003'*)
+            if marker_write "$pipe_echo" "${w#?}"; then
+              deny_other "the command writes a secret-guard redaction marker (${MARKER}) where a value goes. The value it stands for was hidden from Claude, not removed, so writing the marker would replace a real value with a placeholder. Leave that part of the file as it is, or ask the user to edit it."
+              return 0
+            fi
+            ;;
+          esac
+        done
+      fi
+      # what echo -e / printf actually print (escapes decoded): checked as code by a shell it feeds, and as names
+      # by xargs
+      if echo_decode "$lbase" ${rest[@]+"${rest[@]//$'\005'/}"}; then
+        pipe_echo=$ECHO_OUT
+        if [[ $next == ?$'\037'P* ]] && [ "$pipe_hit" -eq 0 ] && [ "${#ECHO_OUT}" -le 4096 ] && names_hit "$ECHO_OUT"; then
+          pipe_hit=1
+          pipe_name=$SG_HIT
+        fi
+      fi
     elif is_nonreader "$lbase"; then
       :
     else
@@ -3497,12 +4635,73 @@ segment() {
     ;;
   esac
   if [ -n "$DENY" ]; then return 0; fi
+  # source FILE / . FILE runs FILE in this shell: the script check applies
+  case $lbase in
+  source | .)
+    for w in ${rest[@]+"${rest[@]}"}; do
+      case ${w#$'\005'} in -*) continue ;; esac
+      if [ -z "$ASK" ]; then script_check "$w"; fi
+      break
+    done
+    ;;
+  esac
+  # transforms and decoders: what they print is not in the command text (rev, tr a-z ..., base32 -d, basenc -d,
+  # python -m base64 -d; base64 -d, xxd -r and openssl -d are set above)
+  case $lbase in
+  rev | uudecode | uudeview) pipe_decoder=1 ;;
+  tr | gtr) if [[ " ${rest[*]-} " =~ [A-Za-z]-[A-Za-z] ]]; then pipe_decoder=1; fi ;;
+  base32 | gbase32 | basenc)
+    for w in ${rest[@]+"${rest[@]}"}; do
+      case $w in -d | -D | --decode | -[a-zA-Z]*d*) pipe_decoder=1 ;; esac
+    done
+    ;;
+  python* | pypy*)
+    case " ${rest[*]-} " in
+    *" -m base64 "* | *" -m base32 "* | *" -m binascii "* | *" -m codecs "* | *" -m uu "* | *" -mbase64 "*)
+      case " ${rest[*]-} " in *" -d "* | *" -D "* | *" -u "* | *" --decode "*) pipe_decoder=1 ;; esac
+      ;;
+    esac
+    ;;
+  esac
+  # literal text (echo, printf, a here-string) edited on the way (sed, awk, perl -pe, cut, tr, rev): a command built
+  # in the pipe, which a shell then runs
+  if is_echo "$lbase" || [ "${#hstrings[@]}" -gt 0 ]; then pipe_text=1; fi
+  if [ "$sep" = P ] && [ "$pipe_text" -eq 1 ]; then
+    case $lbase in
+    sed | gsed | awk | gawk | mawk | nawk | perl | cut | tr | gtr | rev | paste | fold | iconv | xxd | od) pipe_xform=1 ;;
+    esac
+  fi
+  # decoded data written to a file in this command (base64 -d > /tmp/r.sh; sh /tmp/r.sh): running that file is denied
+  if [ "$pipe_decoder" -eq 1 ] && [ "$stdout_file" -eq 1 ]; then
+    for w in ${f[@]+"${f[@]}"}; do
+      case $w in
+      $'\003'*)
+        if [ "${#cl_decoded[@]}" -lt 8 ]; then
+          norm_path "${w#?}"
+          cl_decoded[${#cl_decoded[@]}]=$NORM_ABS
+        fi
+        ;;
+      esac
+    done
+  fi
 
   # names listed inside $(...) feed the outer command
   if [ "$ty" = C ]; then
-    if is_echo "$lbase"; then subst_echo=$pipe_echo; fi
+    if is_echo "$lbase"; then
+      subst_echo=$pipe_echo
+      subst_dec_set=0
+      if [ "$sep" = N ] && echo_decode "$lbase" ${rest[@]+"${rest[@]//$'\005'/}"}; then
+        subst_echo=$ECHO_OUT
+        subst_dec_set=1
+      fi
+    elif [ "$sep" = P ]; then
+      # a filter after the echo changes its output: the decoded text is no longer known
+      subst_dec_set=0
+    fi
+    if [ "$pipe_decoder" -eq 1 ] || [ "$lbase" = rev ]; then subst_decoder=1; fi
     if [ "$pipe_gitls" -eq 1 ]; then
       subst_gitls=1
+      subst_gitmode=$pipe_gitmode
       subst_gitls_paths=(${pipe_gitls_paths[@]+"${pipe_gitls_paths[@]}"})
     fi
     if [ "${#pipe_roots[@]}" -gt 0 ]; then
@@ -3550,6 +4749,7 @@ segment() {
       if [ "$ty" = C ]; then subst_hit=1; fi
     fi
   fi
+  for w in ${seg_taint[@]+"${seg_taint[@]}"}; do taint_add "$w"; done
   return 0
 }
 
@@ -3581,7 +4781,7 @@ settings_writer_check() {
 
 # python -c, node -e/-p, ruby -e, perl -e, php -r, deno eval, osascript -e: check the code; path-check the rest.
 interp_check() {
-  local lang=$1 w j=0 n code=0
+  local lang=$1 w j=0 n code=0 script="" prev=""
   shift
   local -a words
   words=("$@")
@@ -3618,6 +4818,36 @@ interp_check() {
       deny_path "$SG_HIT"
       return 0
     fi
+    # python3 x.py, node app.js: the first operand that is not an option (or an option's value) is the script;
+    # python3 -m pkg.mod runs pkg/mod.py (or pkg/mod/__main__.py) when the project has it
+    case $w in
+    -*) ;;
+    *)
+      if [ -z "$script" ]; then
+        case $lang/$prev in
+        python*/-m | pypy*/-m)
+          script=$w
+          case $w in *[!A-Za-z0-9_.]*) ;; *)
+            x=${w//.//}
+            if [ -f "$CMD_BASE/$x.py" ]; then
+              script_check "$x.py"
+            elif [ -f "$CMD_BASE/$x/__main__.py" ]; then
+              script_check "$x/__main__.py"
+            fi
+            ;;
+          esac
+          ;;
+        python*/-W | python*/-X | python*/-Q | pypy*/-W | pypy*/-X | node/-r | node/--require | node/--import | \
+          node/--loader | node/--input-type | ruby/-r | ruby/-I | perl/-M | perl/-I | */-I) ;;
+        *)
+          script=$w
+          if [ -z "$ASK" ]; then script_check "$w"; fi
+          ;;
+        esac
+      fi
+      ;;
+    esac
+    prev=$w
   done
   return 0
 }
@@ -3747,10 +4977,40 @@ grep_type_globs() {
   esac
 }
 
+# Does TEXT write a redaction marker where a value goes? $2 = the target file. Sets MARKER.
+RE_MARKER='\[REDACTED:[a-z0-9-]+:[0-9]+ chars\]'
+RE_MARKER_VALUE='([A-Za-z0-9_.-]+["'"'"'`]?[[:space:]]*(=|:|=>|:=)[[:space:]]*["'"'"'`]?|[Bb]earer[[:space:]]+|[Tt]oken[[:space:]]+|://|://[^/@[:space:]]*:)\[REDACTED:[a-z0-9-]+:[0-9]+ chars\]'
+marker_write() {
+  local t=$1 tf=${2##*/}
+  case $t in *'[REDACTED:'*) ;; *) return 1 ;; esac
+  if ! [[ $t =~ $RE_MARKER ]]; then return 1; fi
+  MARKER=${BASH_REMATCH[0]}
+  # documentation that shows the marker (README, CHANGELOG) is not a value being written back
+  shopt -s nocasematch
+  case $tf in
+  *.md | *.markdown | *.rst | *.adoc | *.txt | *.html | *.htm)
+    shopt -u nocasematch
+    return 1
+    ;;
+  esac
+  shopt -u nocasematch
+  if [[ $t =~ $RE_MARKER_VALUE ]]; then return 0; fi
+  shopt -s nocasematch
+  case $tf in
+  .env* | *.env | *.ini | *.cfg | *.conf | *.toml | *.yml | *.yaml | *.json | *.properties | *.tfvars | *.netrc | \
+    .npmrc | .pypirc | *.xml | *.plist)
+    shopt -u nocasematch
+    return 0
+    ;;
+  esac
+  shopt -u nocasematch
+  return 1
+}
+
 file_path_check() {
   local p=$1 writes=$2
   p=${p//\\//}
-  if path_hit_any "$p" || link_hit "$p"; then
+  if path_hit_any "$p" || link_hit "$p" || hardlink_hit "$p"; then
     if [ "$writes" -eq 1 ]; then deny_write "$SG_HIT"; else deny_path "$SG_HIT"; fi
     return 0
   fi
@@ -3765,6 +5025,8 @@ file_path_check() {
 leaf_key() {
   LEAF=${1##*.}
 }
+
+store_load
 
 # Size budget: a command longer than this is denied as too large to check (fixed, documented outcome), so a huge
 # heredoc or one-liner cannot push the hook past its timeout.
@@ -3835,10 +5097,24 @@ Bash | Monitor | PowerShell)
 Read | Write | Edit | MultiEdit | NotebookEdit)
   writes=1
   if [ "$SG_TOOL" = Read ]; then writes=0; fi
+  marker_path=""
+  _i=0
+  while [ "$_i" -lt "$n_leaves" ]; do
+    case ${SG_KEYS[_i]##*.} in file_path | notebook_path) marker_path=${SG_VALS[_i]} ;; esac
+    _i=$((_i + 1))
+  done
   while [ "$idx" -lt "$n_leaves" ] && [ -z "$DENY" ]; do
     leaf_key "${SG_KEYS[idx]}"
     case $LEAF in
     file_path | notebook_path | path) file_path_check "${SG_VALS[idx]}" "$writes" ;;
+    content | new_string | new_source)
+      # a redaction marker written back over a real value (the value was hidden from Claude, not removed): in a
+      # value position (NAME=[REDACTED:...], "key": "[REDACTED:...]", key: [REDACTED:...]), or anywhere in a
+      # config file. Text that describes the marker (documentation) passes.
+      if [ "$writes" -eq 1 ] && marker_write "${SG_VALS[idx]}" "$marker_path"; then
+        deny_other "the new content puts a secret-guard redaction marker (${MARKER}) where a value goes. The value it stands for was hidden from Claude, not removed from the file, so writing the marker would replace a real value with a placeholder. Leave that part of the file as it is, or ask the user to edit it."
+      fi
+      ;;
     esac
     idx=$((idx + 1))
   done
@@ -3953,6 +5229,21 @@ Grep | Glob)
   ;;
 esac
 
+# PreSkillShellCommand (a skill's or command's inline !`...` line, which PreToolUse never sees): the same checks, but
+# the event can only deny, so an ask or a rewrite becomes a deny. Verified live on Claude Code 2.1.341: the
+# PreToolUse output format denies it.
+if [ "$SG_EVENT" = PreSkillShellCommand ]; then
+  _cn=${SG_CMD_NAME//[!A-Za-z0-9_:.-]/}
+  _cn=${_cn:0:80}
+  if [ -z "$DENY" ] && [ -n "$ASK" ]; then
+    DENY="$ASK (An inline shell line cannot ask for approval, so it was not run.)"
+  elif [ -z "$DENY" ] && [ -n "$GREP_EXCLUDE" ]; then
+    DENY="secret-guard blocked this inline shell line: it would search secret files."
+  fi
+  if [ -n "$DENY" ]; then DENY="In the inline shell line of the skill or command \"${_cn:-unknown}\": $DENY"; fi
+fi
+
+if [ -z "$DENY" ]; then store_save; fi
 if [ -n "$DENY" ]; then
   sg_emit_pre deny "$DENY"
 elif [ -n "$ASK" ]; then

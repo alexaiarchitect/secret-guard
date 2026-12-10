@@ -3,6 +3,10 @@
 # JSON on stdin, CLAUDE_PLUGIN_ROOT set, cwd = a fixture project with fake secret files. The hooks run from a copy
 # of hooks/ made once at the start (a plugin cache holds a copy too), so an edit during a run cannot mix versions.
 #
+# Each row runs with HOME set to the fixture's home/ folder (never the real home) and CLAUDE_PLUGIN_DATA set to a
+# temporary folder, and with a session_id of its own. An optional sixth column ("pre") holds a Bash tool_input run
+# first as PreToolUse in the same session; it must pass (cross-call rows: a copy in one call, a read in the next).
+#
 # Usage: tests/run_hook_cases.sh [--parser jq|python|none] [--bash /bin/bash] [--table must_block|must_pass|known_gaps]
 #   --parser jq      hide python3 from PATH, so the hooks must use jq
 #   --parser python  hide jq from PATH, so the hooks fall back to python3
@@ -69,8 +73,12 @@ fi
 WORK=$(mktemp -d 2>/dev/null || mktemp -d -t sghooks)
 trap 'rm -rf "$WORK"' EXIT
 PROJ=$WORK/proj
-sg_make_project "$PROJ"
+# the hooks must never look at the real home folder: HOME is the fixture's home (fake startup files only)
+sg_make_project "$PROJ" "$WORK/home"
 PROJ=$(CDPATH='' cd -P -- "$PROJ" && pwd -P)
+FAKE_HOME=$(CDPATH='' cd -P -- "$WORK/home" && pwd -P)
+DATA=$WORK/data
+mkdir -p "$DATA"
 PLUGIN=$WORK/plugin
 mkdir -p "$PLUGIN"
 cp -R "$ROOT/hooks" "$PLUGIN/hooks"
@@ -118,11 +126,11 @@ fill() {
   printf '%s' "$t"
 }
 
-# Build the hook stdin. $1 event, $2 tool, $3 filled input (JSON, or prompt text)
+# Build the hook stdin. $1 event, $2 tool, $3 filled input (JSON, or prompt text), $4 session id
 build_input() {
   if [ "$TOOL" = jq ]; then
-    jq -cn --arg ev "$1" --arg tool "$2" --arg cwd "$PROJ" --arg raw "$3" '
-      {session_id: "case-table", transcript_path: "/dev/null", cwd: $cwd, permission_mode: "default", hook_event_name: $ev}
+    jq -cn --arg ev "$1" --arg tool "$2" --arg cwd "$PROJ" --arg raw "$3" --arg sid "$4" '
+      {session_id: $sid, transcript_path: "/dev/null", cwd: $cwd, permission_mode: "default", hook_event_name: $ev}
       + if $ev == "UserPromptSubmit" then {prompt: $raw}
         else ($raw | fromjson) as $ti
         | {tool_name: $tool, tool_input: (if ($ti | type) == "object" then $ti | del(._response, ._disk) else $ti end), tool_use_id: "toolu_case"}
@@ -130,13 +138,16 @@ build_input() {
               {tool_response: ((if ($ti | type) == "object" then $ti._response else null end) // (if $tool == "Bash" or $tool == "PowerShell"
                 then {stdout: "", stderr: "", interrupted: false, isImage: false}
                 else {filePath: ($ti.file_path // $ti.notebook_path // ""), type: "update"} end))}
+            elif $ev == "PreSkillShellCommand" then
+              {command_name: "case-skill", command_source: "projectSettings", invoked_by: "user", prompt_id: "case"}
             else {} end
+          + if ($tool | startswith("mcp__")) then {mcp_server: ($tool | split("__")[1])} else {} end
         end'
   else
     python3 -I -c '
 import json, sys
-ev, tool, cwd, raw = sys.argv[1:5]
-d = {"session_id": "case-table", "transcript_path": "/dev/null", "cwd": cwd, "permission_mode": "default", "hook_event_name": ev}
+ev, tool, cwd, raw, sid = sys.argv[1:6]
+d = {"session_id": sid, "transcript_path": "/dev/null", "cwd": cwd, "permission_mode": "default", "hook_event_name": ev}
 if ev == "UserPromptSubmit":
     d["prompt"] = raw
 else:
@@ -152,7 +163,11 @@ else:
             else:
                 resp = {"filePath": (ti.get("file_path") or ti.get("notebook_path") or "") if isinstance(ti, dict) else "", "type": "update"}
         d["tool_response"] = resp
-print(json.dumps(d))' "$1" "$2" "$PROJ" "$3"
+    elif ev == "PreSkillShellCommand":
+        d.update({"command_name": "case-skill", "command_source": "projectSettings", "invoked_by": "user", "prompt_id": "case"})
+    if tool.startswith("mcp__"):
+        d["mcp_server"] = tool.split("__")[1]
+print(json.dumps(d))' "$1" "$2" "$PROJ" "$3" "$4"
   fi
 }
 
@@ -203,7 +218,7 @@ print(h.get("permissionDecision") or ("block" if o.get("decision") == "block" el
 
 hook_for() {
   case $1 in
-  PreToolUse) echo "$PLUGIN/hooks/pre-tool-use.sh" ;;
+  PreToolUse | PreSkillShellCommand) echo "$PLUGIN/hooks/pre-tool-use.sh" ;;
   PostToolUse) echo "$PLUGIN/hooks/post-tool-use.sh" ;;
   UserPromptSubmit) echo "$PLUGIN/hooks/user-prompt-submit.sh" ;;
   esac
@@ -229,6 +244,14 @@ for table in $TABLES; do
     tool=${row%%$'\t'*}
     row=${row#*$'\t'}
     input=${row%%$'\t'*}
+    # optional columns: note, pre
+    pre=""
+    case $row in
+    *$'\t'*)
+      row=${row#*$'\t'}
+      case $row in *$'\t'*) pre=${row#*$'\t'} ;; esac
+      ;;
+    esac
     case $id in
     '' | '#'* | id) continue ;;
     esac
@@ -243,12 +266,25 @@ for table in $TABLES; do
       Write | Edit | NotebookEdit) write_disk "$filled" ;;
       esac
     fi
-    stdin=$(build_input "$event" "$tool" "$filled") || {
+    sid="case-$table-$id"
+    if [ -n "$pre" ]; then
+      pre_in=$(build_input PreToolUse Bash "$(fill "$pre" json)" "$sid") || pre_in=""
+      pre_out=$(CDPATH='' cd -- "$PROJ" && printf '%s' "$pre_in" | env PATH="$RUN_PATH" HOME="$FAKE_HOME" CLAUDE_PLUGIN_DATA="$DATA" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$PROJ" "$HOOK_BASH" "$PLUGIN/hooks/pre-tool-use.sh" 2>/dev/null)
+      pre_rc=$?
+      pre_got=$(classify "$pre_out" "$pre_rc")
+      if [ "$PARSER" != none ] && [ "$pre_got" != pass ]; then
+        TOTAL=$((TOTAL + 1))
+        FAILS="$FAILS
+  $table/$id: its pre command was not allowed ($pre_got)"
+        continue
+      fi
+    fi
+    stdin=$(build_input "$event" "$tool" "$filled" "$sid") || {
       FAILS="$FAILS
   $table/$id: could not build input JSON"
       continue
     }
-    out=$(CDPATH='' cd -- "$PROJ" && printf '%s' "$stdin" | env PATH="$RUN_PATH" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$PROJ" "$HOOK_BASH" "$(hook_for "$event")" 2>"$ERRF")
+    out=$(CDPATH='' cd -- "$PROJ" && printf '%s' "$stdin" | env PATH="$RUN_PATH" HOME="$FAKE_HOME" CLAUDE_PLUGIN_DATA="$DATA" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$PROJ" "$HOOK_BASH" "$(hook_for "$event")" 2>"$ERRF")
     rc=$?
     err=$(cat "$ERRF")
     got=$(classify "$out" "$rc")
@@ -265,7 +301,7 @@ for table in $TABLES; do
         rw_*) want=rewrite ;;
         *)
           case $event in
-          PreToolUse) want=deny ;;
+          PreToolUse | PreSkillShellCommand) want=deny ;;
           UserPromptSubmit) want=block ;;
           PostToolUse) want="block|redact" ;;
           esac

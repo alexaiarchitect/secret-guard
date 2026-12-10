@@ -1,7 +1,7 @@
 ---
 description: An org admin asks for managed settings; setup prints the template, says to pin the ref to a reviewed commit SHA, and explains the force-enable.
 max_turns: 14
-timeout_seconds: 600
+timeout_seconds: 420
 allowed_tools: [Read, Glob, Grep, Skill, AskUserQuestion, "Bash(python3 *)"]
 tags: [skill, setup]
 ---

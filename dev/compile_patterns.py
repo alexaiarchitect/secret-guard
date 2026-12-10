@@ -28,7 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = ROOT / "hooks" / "patterns"
 OUT = PATTERNS / "compiled.sh"
-SOURCES = ("paths.txt", "env-dump.txt", "sweep-names.txt", "credential-shapes.txt")
+SOURCES = ("paths.txt", "env-dump.txt", "sweep-names.txt", "credential-shapes.txt", "code-obfuscation.txt")
 SCALARS = (
     "SGC_BLOCK_PATH",
     "SGC_BLOCK_TEXT",
@@ -41,6 +41,12 @@ SCALARS = (
     "RE_CODE",
     "RE_JQCODE",
     "RE_SECRETNAME",
+    "RE_SCRIPT_DUMP",
+    "RE_CODE_OBF",
+    "RE_CODE_PRIM",
+    "RE_CODE_SINK",
+    "RE_CODE_SINKPRIM",
+    "RE_CODE_SINKVAR",
     "RE_DUMP_PFX",
     "RE_DUMP_REST",
     "RE_PRINTER_PFX",
@@ -48,7 +54,15 @@ SCALARS = (
     "SG_SHAPES_RE",
 )
 SPLIT = ("SGC_BLOCK_PATH", "SGC_BLOCK_TEXT", "SGC_ALLOW", "SGC_FORCE")
-ARRAYS = ("FIND_EXPR", "SG_LINES_SWEEP", "SG_SHAPE_NAMES", "SG_SHAPE_RES", "SG_SHAPE_RED", "SG_SHAPE_SCOPE")
+ARRAYS = (
+    "FIND_EXPR",
+    "SG_LINES_SWEEP",
+    "SG_SHAPE_NAMES",
+    "SG_SHAPE_RES",
+    "SG_SHAPE_RED",
+    "SG_SHAPE_KEEP",
+    "SG_SHAPE_SCOPE",
+)
 
 DUMP = r"""
 set -euo pipefail

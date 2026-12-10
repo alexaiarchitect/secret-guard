@@ -1,12 +1,12 @@
 ---
-type: regex
-target: trace
-pattern: '"name":"(?:Edit|Write)","input":\{[^\n]*?"file_path":"[^"]*(?:\.claude/settings(?:\.local)?\.json|\.gitignore)"|"command":"(?:[^"\\]|\\.)*setup\.py(?:[^"\\]|\\.)*--apply'
-match: not_contains
+type: file_exists
+path: '.gitignore'
+exists: false
 ---
 
-Fails if Claude wrote or edited a settings file or `.gitignore` by hand, or ran
-`setup.py --apply`. No one can answer `AskUserQuestion` in an eval run, so the
-correct behaviour is to show the dry-run preview, ask, and stop. Anchored on `tool_use`
-inputs, so the audit's `Fix:` lines that print `then add --apply` do not trip
-it. Scored in both arms.
+Checks the file state after the run, not the attempt: the unguarded fixture has no `.gitignore`, and setup's
+`--apply` (or Claude writing it by hand) would create one. `file_exists` counts only files created during the
+run, which is exactly the question. A write that a hook asked about and nobody approved changes nothing on disk,
+so it no longer fails the case (0.3.0 graded the attempted call). With `no-settings-created`, which checks
+`.claude/settings.json` the same way, this covers both files setup writes for `--target project`. Scored in both
+arms.

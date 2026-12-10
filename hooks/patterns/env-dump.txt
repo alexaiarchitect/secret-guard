@@ -17,14 +17,29 @@
 #               perl -e, awk programs, heredocs fed to an interpreter, code piped into an interpreter).
 #   jqcode      matched against a jq/yq filter.
 #   secretname  matched case-insensitively against variable NAMES that echo/printf would print.
+#   scriptdump  matched case-sensitively against each line of a script file or build recipe that is run directly
+#               (python3 x.py, ./x.sh, bash x.sh, source x.sh, make target): a whole-environment dump there makes the
+#               call ask. Shell forms must be a command (at the start of a line or after ; | & ` $( ), so a case
+#               branch "env)" or "usage: (env|prod)" in a string is not one. Code forms must reach an output
+#               (print(os.environ), json.dumps(dict(os.environ)), console.log({...process.env})): copying the
+#               environment to pass it on (env = os.environ.copy(); subprocess.run(..., env=env)) is not a dump.
 #
 # Handled in pre-tool-use.sh because a regex cannot tell them apart (kept here as documentation):
 #   env         a dump when no command follows its options and NAME=value assignments; a launcher otherwise
 #   declare     with -p, or with only flags (other than -f/-F) and no names; "declare -a arr" is fine
 #   typeset     as declare
 #   launchers   op run, doppler run, aws-vault exec, dotenv/dotenvx run, direnv exec, chamber exec, infisical run,
-#               teller run, envconsul, summon, sops exec-env, berglas exec, railway run, ksm exec, bws run:
-#               transparent; the command after "--" (or the --command= string) is checked with the same rules
+#               teller run, envconsul, summon, sops exec-env, berglas exec, railway run, ksm exec, bws run,
+#               hcp vault-secrets run, esc run, phase run: transparent; the command after "--" (or the --command=
+#               string) is checked with the same rules. Any other "X ... run|exec ... -- CMD" (not a package runner
+#               such as npm, yarn, cargo or make, whose "--" passes arguments to a script) has CMD checked for a
+#               dump or a printer too.
+#   clipboard   pbpaste, xclip -o, xsel -o (or xsel with no input), wl-paste, Get-Clipboard, termux-clipboard-get,
+#               tmux show-buffer/save-buffer, osascript -e 'the clipboard', pyperclip.paste() in code: the call asks
+#   reveal      an option word --show-secret(s), --reveal, --with-decryption, --plaintext, --decrypt, --unmask,
+#               --show-values or --no-mask, before any "--", on a command that is not echo/printf, grep, rg, ag or
+#               ack: treated as a printer (a quoted phrase such as -m "add --reveal" is one word with spaces, not
+#               an option word)
 
 dump	^printenv( |$)
 dump	^export( +-[A-Za-z]*)*$
@@ -85,6 +100,15 @@ printer	^akeyless get-(rotated-|dynamic-)?secret-value( |$)
 printer	^conjur variable (value|get)( |$)
 printer	^railway variables( |$)
 printer	^netlify env:(get|list)( |$)
+printer	^pulumi config get( |$)
+printer	^esc (open|env open|env get)( |$)
+printer	^phase secrets (get|export)( |$)
+printer	^hcp vault-secrets secrets open( |$)
+printer	^infisical export( |$)
+printer	^kubectl view-secret( |$)
+printer	^glab variable (get|export)( |$)
+printer	^scw secret version access( |$)
+printer	^az keyvault secret download( .*)? --file (-|/dev/stdout)( |$)
 
 code	os\.environ
 code	os\.getenv|[^A-Za-z_.]getenv\(
@@ -98,4 +122,12 @@ code	\[(System\.)?Environment\]::GetEnvironmentVariable
 jqcode	(^|[^A-Za-z0-9_$.])env([^A-Za-z0-9_]|$)
 jqcode	\$ENV
 
+scriptdump	(^|[;&|`]|\$\()[[:space:]]*(command[[:space:]]+|exec[[:space:]]+|/usr/bin/|/bin/)?(env|printenv)([[:space:]]+(-0|--null|-i))?[[:space:]]*($|[;&|#>`])
+scriptdump	\$\([[:space:]]*(command[[:space:]]+|/usr/bin/)?(env|printenv)[[:space:]]*\)
+scriptdump	(^|[;&|`]|\$\()[[:space:]]*(export|export[[:space:]]+-p|declare[[:space:]]+-[xp]|typeset[[:space:]]+-[xp]|set|compgen[[:space:]]+-v)[[:space:]]*($|[;&|#>`])
+scriptdump	(print|pprint|pp|dumps|dump|write|info|debug|warning|error|echo)\([[:space:]]*(dict\([[:space:]]*|str\([[:space:]]*|repr\([[:space:]]*|\{[[:space:]]*\*\*[[:space:]]*|list\([[:space:]]*)?os\.environ([[:space:]]*[),}]|\.(items|values|copy)\(\))
+scriptdump	(system|popen|run|call|check_call|check_output|Popen|execSync|spawnSync|execFileSync|exec)\([[:space:]]*\[?[[:space:]]*["'](/usr/bin/|/bin/)?(env|printenv|set|export -p)( -0)?["']
+scriptdump	(console\.(log|dir|table|error|info|warn)|process\.stdout\.write|print|JSON\.stringify)\([[:space:]]*(JSON\.stringify\([[:space:]]*|Object\.(entries|values)\([[:space:]]*|\{[[:space:]]*\.\.\.[[:space:]]*)?process\.env[[:space:]]*\}?[[:space:]]*[),]
+scriptdump	(puts|p|pp|print)[[:space:](]+ENV(\.to_h|\.inspect|\.to_a)?([^A-Za-z_.[]|$)|(print|Dumper)[[:space:](]+%ENV|ENV\.each.*(puts|print)
+scriptdump	Get-ChildItem[[:space:]]+env:|gci[[:space:]]+env:|ls[[:space:]]+env:|dir[[:space:]]+env:
 secretname	SECRET|TOKEN|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|(^|_)AUTH(_|$)|_KEY$|_PAT$|COOKIE|SIGNING|WEBHOOK|DSN$

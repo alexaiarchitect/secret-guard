@@ -173,6 +173,34 @@ SANDBOX_STRICT_BOOLEANS = [
 #: managed settings, and the `--settings` flag."
 TRUSTED_SCOPE_ONLY = ("mask", "tlsTerminate", "pluginConfigs")
 
+#: `sandbox.filesystem.denyRead` for project settings (setup --target project): secret files at the top of the project,
+#: in the `./` form, which a project-scope entry resolves against the project folder. Verified live on Claude Code
+#: 2.1.341 (docs/verified.md): a project-scope `denyRead` entry stops `cat` and a Python script inside the sandbox
+#: from reading the file (EPERM); a hard link to the file is NOT stopped. Setup adds the secret files it finds deeper
+#: in the project too. The entries apply only while the sandbox is on (user settings: setup --target user).
+PROJECT_SANDBOX_DENY_READ = [
+    "./.env",
+    "./.env.local",
+    "./.env.development",
+    "./.env.development.local",
+    "./.env.production",
+    "./.env.production.local",
+    "./.env.test",
+    "./.env.test.local",
+    "./.envrc",
+    "./secrets",
+    "./.secrets",
+]
+
+#: The sandbox's built-in credential list ("hides saved SSH and cloud logins", Claude Code 2.1.341), set explicitly
+#: in user settings so that a later default change, or a `"none"` elsewhere, shows up in a diff.
+CREDENTIALS_PRESET = "standard"
+
+#: Opt-in (setup --target user --disable-file-mentions): `@file` mentions are attached without a tool call, so only
+#: a Read deny rule, the UserPromptSubmit hook, or turning mentions off stops one. Honoured from the shell, user and
+#: managed settings only (env-vars reference).
+DISABLE_FILE_MENTIONS = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
+
 # -- .gitignore ----------------------------------------------------------------
 
 GITIGNORE_ENTRIES = [
@@ -314,17 +342,37 @@ def sandbox_block(env_vars=None, domains=None) -> dict:
     return block
 
 
-def project_additions() -> dict:
-    """What `--target project` adds to `.claude/settings.json`."""
-    return {"permissions": {"deny": list(PROJECT_DENY), "ask": list(ASK)}}
+def project_deny_read(found=()) -> list:
+    """`sandbox.filesystem.denyRead` for a project: the fixed list, then `./NAME` for each secret file found."""
+    out = list(PROJECT_SANDBOX_DENY_READ)
+    for rel in found:
+        entry = "./" + str(rel).rstrip("/")
+        if entry not in out:
+            out.append(entry)
+    return out
 
 
-def user_additions(env_vars=None, domains=None, block_outside_reads: bool = False) -> dict:
+def project_additions(found=()) -> dict:
+    """What `--target project` adds to `.claude/settings.json`; `found` are secret files setup found in the project."""
+    return {
+        "permissions": {"deny": list(PROJECT_DENY), "ask": list(ASK)},
+        "sandbox": {"filesystem": {"denyRead": project_deny_read(found)}},
+    }
+
+
+def user_additions(
+    env_vars=None, domains=None, block_outside_reads: bool = False, disable_file_mentions: bool = False
+) -> dict:
     """What `--target user` adds to `~/.claude/settings.json`."""
     permissions = {"deny": list(HOME_READ_DENY) + list(RUNTIME_READ_DENY) + list(PROC_READ_DENY)}
     if block_outside_reads:
         permissions[BLOCK_OUTSIDE_READS] = True
-    return {"permissions": permissions, "sandbox": sandbox_block(env_vars, domains)}
+    sandbox = sandbox_block(env_vars, domains)
+    sandbox["credentials"]["preset"] = CREDENTIALS_PRESET
+    out = {"permissions": permissions, "sandbox": sandbox}
+    if disable_file_mentions:
+        out["env"] = {DISABLE_FILE_MENTIONS: "1"}
+    return out
 
 
 def marketplace_entry(ref=None) -> dict:

@@ -45,6 +45,9 @@ SG_TI_TYPE=""
 SG_CMD_TYPE=""
 SG_CTRL_KEYS=""
 SG_NONSTR_KEYS=""
+SG_SID=""
+SG_CMD_NAME=""
+SG_RESP_TEXT=""
 SG_KEYS=()
 SG_VALS=()
 SG_HIT=""
@@ -109,14 +112,21 @@ sg_init() {
 # Records: event, tool, cwd, prompt, stdout, stderr, tool_response type, tool_input type, tool_input.command type,
 # CTRL (space-separated dotted keys whose value or key held such a control byte: the hook denies a command or path
 # that does, because the string it would check is not the string that runs), NONSTR (top-level tool_input keys whose
-# value is an array or object), N, then N (dotted key path, value) pairs for the string leaves of tool_input, then
-# END. Exactly one JSON document is accepted: two concatenated documents are an error.
+# value is an array or object), session_id, command_name (PreSkillShellCommand), RTEXT (for Read and MCP tools only:
+# the string leaves of tool_response joined by newlines, image and document parts and leaves over 1 MB left out),
+# N, then N (dotted key path, value) pairs for the string leaves of tool_input, then END. Exactly one JSON document
+# is accepted: two concatenated documents are an error.
 SG_JQ_PARSE='
 def c: gsub("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]"; "");
 def bad: test("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]");
 def o: gsub("\u0000"; "\n") | c;
 def s: if type == "string" then c else "" end;
 def leaves: if type == "string" then c elif type == "array" or type == "object" then ([.. | strings | c] | join("\n")) elif type == "null" then "" else tostring end;
+def sleaves: if type == "string" then (if length <= 1048576 then . else empty end)
+  elif type == "object" then (if .type == "image" or .type == "document" then empty else (to_entries[] | select(.key != "base64") | .value | sleaves) end)
+  elif type == "array" then (.[] | sleaves) else empty end;
+def rtext: if (.tool_name | type) == "string" and (.tool_name == "Read" or (.tool_name | startswith("mcp__")))
+  then ([.tool_response | sleaves | o] | join("\n")) else "" end;
 if type != "object" then error("hook input is not an object") else . end
 | (if (.tool_response | type) == "object" then .tool_response else {} end) as $r
 | [ .tool_input | if type == "object" then (paths(type == "string") as $p | ($p | map(tostring | c) | join(".")), (getpath($p) | c)) else empty end ] as $kv
@@ -126,6 +136,7 @@ if type != "object" then error("hook input is not an object") else . end
     (if (.tool_input | type) == "object" then (.tool_input.command | type) else "null" end),
     ([ .tool_input | if type == "object" then (paths(type == "string") as $p | select((getpath($p) | bad) or ([$p[] | tostring | bad] | any)) | ($p | map(tostring | c) | join("."))) else empty end ] | join(" ")),
     ([ .tool_input | if type == "object" then (to_entries[] | select((.value | type) == "array" or (.value | type) == "object") | (.key | c)) else empty end ] | join(" ")),
+    (.session_id | s), (.command_name | s), rtext,
     (($kv | length) / 2 | floor | tostring) ] + $kv + ["END"]
 | map(. + "\u0000") | add'
 
@@ -182,12 +193,30 @@ def walk(v, p):
 ti = d.get("tool_input")
 if isinstance(ti, dict):
     walk(ti, [])
+def sleaves(v, out):
+    if isinstance(v, str):
+        if len(v) <= 1048576:
+            out.append(o(v))
+    elif isinstance(v, dict):
+        if v.get("type") in ("image", "document"):
+            return
+        for k, x in v.items():
+            if k != "base64":
+                sleaves(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            sleaves(x, out)
+tn = d.get("tool_name")
+rt = []
+if isinstance(tn, str) and (tn == "Read" or tn.startswith("mcp__")):
+    sleaves(d.get("tool_response"), rt)
 r = d.get("tool_response")
 ro = r if isinstance(r, dict) else {}
 out = [s(d.get("hook_event_name")), s(d.get("tool_name")), s(d.get("cwd")), leaves(d.get("prompt")),
        o(ro.get("stdout")), o(ro.get("stderr")), jtype(r), jtype(ti),
        jtype(ti.get("command")) if isinstance(ti, dict) else "null", " ".join(ctrl),
        " ".join(c(str(k)) for k, x in ti.items() if isinstance(x, (list, dict))) if isinstance(ti, dict) else "",
+       s(d.get("session_id")), s(d.get("command_name")), "\n".join(rt),
        str(len(kv) // 2)] + kv + ["END"]
 w = sys.stdout.buffer
 for x in out:
@@ -220,13 +249,20 @@ sg_parse() {
     9) SG_CTRL_KEYS=$rec ;;
     10) SG_NONSTR_KEYS=$rec ;;
     11)
+      # a session id names the taint store file: letters, digits, _ and - only
+      SG_SID=${rec//[!A-Za-z0-9_-]/}
+      SG_SID=${SG_SID:0:128}
+      ;;
+    12) SG_CMD_NAME=$rec ;;
+    13) SG_RESP_TEXT=$rec ;;
+    14)
       case $rec in
       '' | *[!0-9]*) sg_fail "the hook input could not be parsed; blocking" ;;
       esac
       n=$rec
       ;;
     *)
-      local j=$((i - 12))
+      local j=$((i - 15))
       if [ "$j" -eq $((n * 2)) ]; then
         if [ "$rec" = END ]; then ok=1; fi
         break
@@ -570,7 +606,8 @@ sg_load_paths() {
   return 0
 }
 
-# env-dump.txt -> RE_DUMP, RE_PRINTER, RE_CODE, RE_JQCODE, RE_SECRETNAME (see that file for the kinds).
+# env-dump.txt -> RE_DUMP, RE_PRINTER, RE_CODE, RE_JQCODE, RE_SECRETNAME, RE_SCRIPT_DUMP (see that file for the kinds);
+# code-obfuscation.txt -> RE_CODE_OBF (direct), RE_CODE_PRIM and RE_CODE_SINK.
 # A dump or printer regex that starts with ^ and literal text (^gh auth token, ^security , ^python[0-9.]* -m) can only
 # match a command that starts with that text: the text goes into RE_*_PFX (one per line). The others (unanchored,
 # or starting with a group) form RE_*_REST, which is always tried (see sg_cmd_match). A literal character followed by
@@ -612,6 +649,7 @@ sg_build_cmd_patterns() {
   RE_CODE=""
   RE_JQCODE=""
   RE_SECRETNAME=""
+  RE_SCRIPT_DUMP=""
   RE_DUMP_PFX=""
   RE_DUMP_REST=""
   RE_PRINTER_PFX=""
@@ -636,8 +674,31 @@ sg_build_cmd_patterns() {
     code) sg_alt RE_CODE "$re" ;;
     jqcode) sg_alt RE_JQCODE "$re" ;;
     secretname) sg_alt RE_SECRETNAME "$re" ;;
+    scriptdump) sg_alt RE_SCRIPT_DUMP "$re" ;;
     esac
   done
+  # code-obfuscation.txt: kind<TAB>regex (direct, prim, sink)
+  RE_CODE_OBF=""
+  RE_CODE_PRIM=""
+  RE_CODE_SINK=""
+  sg_read_lines "$SG_PATTERNS/code-obfuscation.txt"
+  for line in ${SG_LINES[@]+"${SG_LINES[@]}"}; do
+    kind=${line%%$'\t'*}
+    re=${line#*$'\t'}
+    case $kind in
+    direct) sg_alt RE_CODE_OBF "$re" ;;
+    prim) sg_alt RE_CODE_PRIM "$re" ;;
+    sink) sg_alt RE_CODE_SINK "$re" ;;
+    esac
+  done
+  # a sink call whose argument (one level of nested parentheses) holds a prim; a sink called on a plain name (the
+  # name is group 4: sink is (prefix)(names) inside the alternation group)
+  RE_CODE_SINKPRIM=""
+  RE_CODE_SINKVAR=""
+  if [ -n "$RE_CODE_PRIM" ] && [ -n "$RE_CODE_SINK" ]; then
+    RE_CODE_SINKPRIM="($RE_CODE_SINK)[[:space:]]*\\(([^()]|\\([^()]*\\))*($RE_CODE_PRIM)"
+    RE_CODE_SINKVAR="($RE_CODE_SINK)[[:space:]]*\\([[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*[,)]"
+  fi
   return 0
 }
 
@@ -822,14 +883,16 @@ sg_match() {
 }
 
 # Credential shapes: SG_SHAPE_NAMES / SG_SHAPE_RES (detection, POSIX ERE), SG_SHAPE_RED (redaction regex for jq and
-# Python: the optional third column, else the detection regex), SG_SHAPE_SCOPE (all, or redact for a name written
-# redact:NAME: such a shape is redacted from tool output but does not block a prompt or a written file) and
-# SG_SHAPES_RE (the shapes of scope all, for grep -E).
+# Python: the optional third column, else the detection regex), SG_SHAPE_KEEP (the optional fourth column: a regex
+# for text before the value that stays), SG_SHAPE_SCOPE (all; redact for a name written redact:NAME: such a shape is
+# redacted from tool output but does not block a prompt or a written file; shell for a redact: shape with a keep
+# column: redacted from Bash, PowerShell and Grep output only) and SG_SHAPES_RE (the shapes of scope all, for grep -E).
 sg_build_shapes() {
-  local line name re red scope
+  local line name re red keep scope
   SG_SHAPE_NAMES=()
   SG_SHAPE_RES=()
   SG_SHAPE_RED=()
+  SG_SHAPE_KEEP=()
   SG_SHAPE_SCOPE=()
   SG_SHAPES_RE=""
   sg_read_lines "$SG_PATTERNS/credential-shapes.txt"
@@ -838,10 +901,17 @@ sg_build_shapes() {
     re=${line#*$'\t'}
     if [ "$name" = "$line" ] || [ -z "$re" ]; then continue; fi
     red=$re
+    keep=""
     case $re in
     *$'\t'*)
       red=${re#*$'\t'}
       re=${re%%$'\t'*}
+      case $red in
+      *$'\t'*)
+        keep=${red#*$'\t'}
+        red=${red%%$'\t'*}
+        ;;
+      esac
       ;;
     esac
     scope=all
@@ -849,11 +919,13 @@ sg_build_shapes() {
     redact:*)
       scope=redact
       name=${name#redact:}
+      if [ -n "$keep" ]; then scope=shell; fi
       ;;
     esac
     SG_SHAPE_NAMES[${#SG_SHAPE_NAMES[@]}]=$name
     SG_SHAPE_RES[${#SG_SHAPE_RES[@]}]=$re
     SG_SHAPE_RED[${#SG_SHAPE_RED[@]}]=$red
+    SG_SHAPE_KEEP[${#SG_SHAPE_KEEP[@]}]=$keep
     SG_SHAPE_SCOPE[${#SG_SHAPE_SCOPE[@]}]=$scope
     if [ "$scope" = all ]; then
       if [ -n "$SG_SHAPES_RE" ]; then SG_SHAPES_RE="$SG_SHAPES_RE|$re"; else SG_SHAPES_RE=$re; fi
@@ -867,23 +939,23 @@ sg_load_shapes() {
   return 0
 }
 
-# Which credential shapes occur in TEXT? Sets SG_SHAPE_HITS (comma-separated names, each once). $2 = redact also
-# looks for the redact-only shapes (tool output); the default (prompts, written files) does not.
+# Which credential shapes occur in TEXT? Sets SG_SHAPE_HITS (comma-separated names, each once). $2 = detect (default:
+# prompts, written files: shapes of scope all), output (Read and MCP output: also the redact-only shapes) or shell
+# (Bash, PowerShell, Grep output: every shape, the assignment shape included).
 # Case-sensitive. The matched values stay in this process and are never printed.
 sg_scan_shapes() {
-  local t=$1 mode=${2:-detect} i=0 n=${#SG_SHAPE_RES[@]} names table=detect
+  local t=$1 mode=${2:-detect} i=0 n=${#SG_SHAPE_RES[@]} names
   SG_SHAPE_HITS=""
-  if [ "$mode" = redact ]; then table=redact-detect; fi
   shopt -u nocasematch
   if [ "${#t}" -gt "$SG_BIG" ]; then
-    names=$(printf '%s' "$t" | SG_AWK_SHAPES="$(sg_shape_table "$table")" awk 'BEGIN { RS = "\001" }
+    names=$(printf '%s' "$t" | SG_AWK_SHAPES="$(sg_shape_table "$mode-detect")" awk 'BEGIN { RS = "\001" }
       { n = split(ENVIRON["SG_AWK_SHAPES"], L, "\n")
         for (k = 1; k <= n; k++) { if (L[k] == "") continue; split(L[k], P, "\t"); if (match($0, P[2])) out = out (out == "" ? "" : ", ") P[1] }
         print out }')
     SG_SHAPE_HITS=$names
   else
     while [ "$i" -lt "$n" ]; do
-      if { [ "$mode" = redact ] || [ "${SG_SHAPE_SCOPE[i]}" = all ]; } && [[ $t =~ ${SG_SHAPE_RES[i]} ]]; then
+      if sg_shape_in "$mode" "${SG_SHAPE_SCOPE[i]}" && [[ $t =~ ${SG_SHAPE_RES[i]} ]]; then
         if [ -n "$SG_SHAPE_HITS" ]; then SG_SHAPE_HITS="$SG_SHAPE_HITS, ${SG_SHAPE_NAMES[i]}"; else SG_SHAPE_HITS=${SG_SHAPE_NAMES[i]}; fi
       fi
       i=$((i + 1))
@@ -893,17 +965,122 @@ sg_scan_shapes() {
   return 1
 }
 
-# name<TAB>regex lines for the parsers: $1 = detect (POSIX ERE, shapes of scope all), redact (jq/Python regex, every
-# shape) or redact-detect (POSIX ERE, every shape).
+# Is a shape of scope $2 used in mode $1 (detect, output or shell)?
+sg_shape_in() {
+  case $1/$2 in
+  */all | output/redact | shell/redact | shell/shell) return 0 ;;
+  esac
+  return 1
+}
+
+# Lines for the parsers and awk: $1 = MODE (detect, output or shell: name<TAB>keep<TAB>value, the jq/Python redaction
+# regexes, keep empty for most shapes) or MODE-detect (name<TAB>POSIX ERE detection regex).
 sg_shape_table() {
-  local i=0 n=${#SG_SHAPE_RES[@]} out=""
+  local i=0 n=${#SG_SHAPE_RES[@]} out="" mode=${1%-detect}
   while [ "$i" -lt "$n" ]; do
-    if [ "$1" = redact ]; then
-      out="$out${SG_SHAPE_NAMES[i]}"$'\t'"${SG_SHAPE_RED[i]}"$'\n'
-    elif [ "$1" = redact-detect ] || [ "${SG_SHAPE_SCOPE[i]}" = all ]; then
-      out="$out${SG_SHAPE_NAMES[i]}"$'\t'"${SG_SHAPE_RES[i]}"$'\n'
+    if sg_shape_in "$mode" "${SG_SHAPE_SCOPE[i]}"; then
+      if [ "$1" = "$mode" ]; then
+        out="$out${SG_SHAPE_NAMES[i]}"$'\t'"${SG_SHAPE_KEEP[i]-}"$'\t'"${SG_SHAPE_RED[i]}"$'\n'
+      else
+        out="$out${SG_SHAPE_NAMES[i]}"$'\t'"${SG_SHAPE_RES[i]}"$'\n'
+      fi
     fi
     i=$((i + 1))
   done
   printf '%s' "$out"
+}
+
+# ---------------------------------------------------------------- hard links
+
+# Hard links: a second name for the same file (ln .env notes.txt). Path rules match names, so an existing regular
+# file that passed them is compared, with the builtin test -ef (same device and inode), against the secret files in
+# a few folders: the session folder, the project folder, the operand's own folder, and one level below each (secret
+# folders such as secrets/ or .ssh/ count whole). Candidates come from one directory read per folder, names matched
+# against hooks/patterns/sweep-names.txt and then confirmed by the path patterns; at most 64 folders per call, and
+# dependency and build folders are skipped. A hard link elsewhere is a documented limit.
+HL_PAT=""
+HL_DIRPAT=""
+HL_SEEN=$'\n'
+HL_CANDS=()
+HL_DIRS=0
+hl_build() {
+  local g files="" dirs=""
+  for g in ${SG_LINES_SWEEP[@]+"${SG_LINES_SWEEP[@]}"}; do
+    case $g in
+    */) dirs="$dirs|${g%/}" ;;
+    */*) ;;
+    *) files="$files|$g" ;;
+    esac
+  done
+  HL_PAT="@(${files#|})"
+  HL_DIRPAT="@(${dirs#|})"
+}
+# Add the secret files of folder $1 to HL_CANDS; $2 = 1 to go one level down, $3 = 1 when the folder is a secret one.
+hl_scan() {
+  local d=${1%/} down=$2 all=${3-0} e name k=0
+  local -a ents
+  if [ -z "$d" ]; then d=/; fi
+  case $HL_SEEN in *$'\n'"$d"$'\n'*) return 0 ;; esac
+  HL_SEEN=$HL_SEEN$d$'\n'
+  if [ "$HL_DIRS" -ge 64 ] || [ ! -d "$d" ] || [ ! -r "$d" ]; then return 0; fi
+  HL_DIRS=$((HL_DIRS + 1))
+  set +f
+  shopt -s nullglob dotglob
+  ents=("$d"/*)
+  shopt -u nullglob dotglob
+  set -f
+  shopt -s extglob nocasematch
+  for e in ${ents[@]+"${ents[@]}"}; do
+    k=$((k + 1))
+    if [ "$k" -gt 500 ]; then break; fi
+    name=${e##*/}
+    if [ -L "$e" ]; then continue; fi
+    if [ -d "$e" ]; then
+      if [ "$down" -eq 1 ]; then
+        case $name in
+        node_modules | .git | vendor | venv | .venv | dist | build | target | __pycache__ | .cache | .next | coverage | .tox | .gradle | Pods) ;;
+        *)
+          # shellcheck disable=SC2053 # HL_DIRPAT is a pattern
+          if [[ $name == $HL_DIRPAT ]]; then hl_scan "$e" 0 1; else hl_scan "$e" 0 0; fi
+          shopt -s extglob nocasematch
+          ;;
+        esac
+      fi
+      continue
+    fi
+    # shellcheck disable=SC2053 # HL_PAT is a pattern
+    if [ -f "$e" ] && { [ "$all" -eq 1 ] || [[ $name == $HL_PAT ]]; }; then
+      HL_CANDS[${#HL_CANDS[@]}]=$e
+    fi
+  done
+  shopt -u extglob nocasematch
+  return 0
+}
+# Is the existing regular file $1 (relative to CMD_BASE, else $PWD) a hard link to a secret file? Sets SG_HIT.
+hardlink_hit() {
+  local f=$1 fa d c here=${CMD_BASE:-$PWD}
+  f=${f#$'\005'}
+  case $f in
+  /*) fa=$f ;;
+  *) fa=$here/$f ;;
+  esac
+  if [ ! -f "$fa" ] || [ -L "$fa" ]; then return 1; fi
+  if [ -z "$HL_PAT" ]; then hl_build; fi
+  d=${fa%/*}
+  if [ -z "$d" ]; then d=/; fi
+  hl_scan "$PWD" 1
+  if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then hl_scan "$CLAUDE_PROJECT_DIR" 1; fi
+  if [ "$here" != "$PWD" ]; then hl_scan "$here" 1; fi
+  hl_scan "$d" 1
+  for c in ${HL_CANDS[@]+"${HL_CANDS[@]}"}; do
+    if [ "$fa" -ef "$c" ]; then
+      # the same file under its own name is not a hard link; the path checks decide about it
+      if [ "${fa##*/}" = "${c##*/}" ] && [ "${fa%/*}" -ef "${c%/*}" ]; then continue; fi
+      if sg_path_hit "$c" path || sg_path_hit "${c#"$PWD"/}" path; then
+        SG_HIT="$f (a hard link to ${c#"$PWD"/})"
+        return 0
+      fi
+    fi
+  done
+  return 1
 }

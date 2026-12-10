@@ -82,6 +82,7 @@ from secret_guard.shapes import (  # noqa: E402
     is_secret_path,
     looks_like_credential,
     scan_text,
+    secret_names,
 )
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -189,6 +190,11 @@ CHECKS = {
         '`sandbox.credentials.preset` is `"none"`: sandboxed commands can read saved SSH and cloud logins',
         "the sandbox's default hiding of saved logins is not turned off",
     ),
+    "SG212": (
+        "medium",
+        "the sandbox is on, but `sandbox.filesystem.denyRead` misses secret files in this project",
+        "the project's secret files are in `sandbox.filesystem.denyRead` or a Read deny rule",
+    ),
     "SG301": ("medium", "`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is not set", "`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` set"),
     "SG302": (
         "info",
@@ -197,6 +203,11 @@ CHECKS = {
     ),
     "SG303": ("high", "`ANTHROPIC_API_KEY` is set in a settings `env` block", "no `ANTHROPIC_API_KEY` in settings"),
     "SG304": ("low", "`CLAUDE_CODE_DISABLE_FILE_MENTIONS` in project or local `env` is ignored there", ""),
+    "SG306": (
+        "info",
+        "`@file` mentions are on: secret-guard blocks prompts that @-mention a secret file",
+        "`@file` mentions are off (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`)",
+    ),
     "SG305": (
         "info",
         "OpenTelemetry content logging is on: tool output and prompts reach the collector unredacted",
@@ -248,6 +259,11 @@ CHECKS = {
         "medium",
         "setup backup files are not gitignored",
         "no un-ignored setup backup files",
+    ),
+    "SG506": (
+        "medium",
+        "a git remote URL in `.git/config` holds a password",
+        "no password in the git remote URLs",
     ),
     "SG601": ("info", "no managed settings: a user-installed mod can override hook denies", "managed settings present"),
     "SG602": ("high", "`allowManagedHooksOnly` blocks secret-guard's hooks", ""),
@@ -948,6 +964,33 @@ class Audit:
         elif trusted_mask:
             self.ok("SG208", ["user", "managed"])
 
+        # SG212: with the sandbox on, the project's secret files should be unreadable to sandboxed commands. A
+        # project-scope denyRead entry ("./.env") or a Read deny rule covers a file (Read deny rules feed the
+        # sandbox). Verified live on 2.1.341: a hard link to a denied file is not covered.
+        enabled, _ = self.sandbox_bool("enabled")
+        if enabled is True and self.secret_names:
+            missing = []
+            for rel in self.secret_names:
+                probe = self.project / (rel + "x" if rel.endswith("/") else rel)
+                if self.read_covered_by(probe):
+                    continue
+                if any(_deny_read_covers(path, scope, rel, self.project, self.home) for scope, path in deny_read):
+                    continue
+                missing.append(rel)
+            if missing:
+                shown = ", ".join(missing[:10]) + (f" and {len(missing) - 10} more" if len(missing) > 10 else "")
+                self.fail(
+                    "SG212",
+                    f"Readable by sandboxed commands (scripts, interpreters, build tools): {shown}. A hard link to a "
+                    "secret file is not covered by `denyRead` either (tested on Claude Code 2.1.341); keep hard "
+                    "links to secret files out of the project.",
+                    f"Run `{self.setup_cmd} --target project` (adds `sandbox.filesystem.denyRead` entries for the "
+                    "secret files it finds; dry-run first, then `--apply`).",
+                    "project",
+                )
+            else:
+                self.ok("SG212", ["project", "user", "managed"])
+
     # -- SG3xx: environment ---------------------------------------------------------
 
     def check_environment(self) -> None:
@@ -1011,6 +1054,20 @@ class Audit:
                 "Claude Code ignores this variable in {} settings.".format(", ".join(ignored)),
                 "Set it in your shell, user settings or managed settings instead.",
                 ignored[0],
+            )
+
+        mentions, where = self.env_value("CLAUDE_CODE_DISABLE_FILE_MENTIONS", scopes=("managed", "user"))
+        if mentions not in (None, "", "0"):
+            self.ok("SG306", [where])
+        else:
+            self.fail(
+                "SG306",
+                "A file mentioned with `@` is attached to the prompt without a tool call. secret-guard's "
+                "UserPromptSubmit hook blocks a prompt that @-mentions a secret file (.env, keys, secrets/); a Read "
+                "deny rule covers mentions too. Turning mentions off stops them for every file.",
+                f"Optional: `{self.setup_cmd} --target user --disable-file-mentions --apply` "
+                "(sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in user settings).",
+                "user",
             )
 
         # Honoured from the shell, user and managed settings only (env-vars page; ignored in project and local).
@@ -1336,7 +1393,46 @@ class Audit:
                 "project",
             )
 
+        self.check_git_remotes()
         self.context["secret_files_present"] = list(self.secret_names)
+
+    def check_git_remotes(self) -> None:
+        """SG506: a password in a remote URL of `.git/config`. Names the remote only, never the URL."""
+        config = self.project / ".git" / "config"
+        try:
+            text = self.read(config, self.project)
+        except (OSError, ValueError):
+            text = None
+        if text is None:
+            return
+        found, section = [], ""
+        for line in text.splitlines():
+            line = line.strip()
+            head = re.match(r"^\[([A-Za-z]+)(?:\s+\"([^\"]*)\")?\]", line)
+            if head:
+                section = head.group(1).lower()
+                name = head.group(2) or ""
+                label = re.sub(r"[^A-Za-z0-9_.-]", "", name)[:40] or "(unnamed)"
+                section = f"{section} {label}" if section == "remote" else section
+                if head.group(1).lower() == "url" and URL_CREDENTIAL.search(name):
+                    found.append("a url rewrite rule")
+                continue
+            key, _, value = line.partition("=")
+            if key.strip().lower() in ("url", "pushurl") and URL_CREDENTIAL.search(value):
+                found.append(section if section.startswith("remote ") else section or "a url")
+        if found:
+            self.fail(
+                "SG506",
+                "Password in: {}. Claude sees it in the output of `git remote -v`, `git config --list` or a read of "
+                "`.git/config` (secret-guard redacts it there, but it is still stored in the clear).".format(
+                    ", ".join(sorted(set(found)))
+                ),
+                "Rotate the password or token, then remove it from the URL: `git remote set-url <name> "
+                "https://host/org/repo.git`, and use a credential helper or `gh auth login` instead.",
+                "project",
+            )
+        else:
+            self.ok("SG506", ["project"])
 
     def tracked_files(self):
         """Paths git tracks in the project, or None; computed once."""
@@ -1531,6 +1627,31 @@ def _covers_store(path: str, store: str) -> bool:
     return path == store or path.startswith(store + "/")
 
 
+#: A user and a non-empty password before @ in a URL (the url-credential shape of credential-shapes.txt).
+URL_CREDENTIAL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@:\s]*:[^/@\s]+@")
+
+
+def _deny_read_covers(entry: str, scope: str, rel: str, project: Path, home: Path) -> bool:
+    """Does a `sandbox.filesystem.denyRead` entry cover the project file `rel`? `./x` and `x` are relative to the
+    project in project and local settings; `~/` is home; an absolute path is itself. A folder covers what is in it."""
+    if not isinstance(entry, str) or not entry:
+        return False
+    rel = rel.rstrip("/")
+    if entry.startswith("~/"):
+        target = home / entry[2:]
+    elif entry.startswith("//"):
+        target = Path(entry[1:])
+    elif entry.startswith("/"):
+        target = Path(entry)
+    elif scope in ("project", "local"):
+        target = project / (entry[2:] if entry.startswith("./") else entry)
+    else:
+        return False
+    want = os.path.normpath(str(project / rel))
+    have = os.path.normpath(str(target)).rstrip("/")
+    return want == have or want.startswith(have + os.sep)
+
+
 def _cred_entries(sandbox: dict) -> list:
     creds = sandbox.get("credentials")
     if not isinstance(creds, dict):
@@ -1554,38 +1675,9 @@ def _walk_values(data, prefix: str):
         yield prefix, data
 
 
-SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".tox",
-    "dist",
-    "build",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "secrets",
-}
-
-
 def _secret_names(project: Path, max_depth: int = 4, cap: int = 30) -> list:
     """Names of secret-looking files under the project; never opened."""
-    found = []
-    base_depth = len(project.parts)
-    for root, dirs, files in os.walk(str(project), followlinks=False):
-        depth = len(Path(root).parts) - base_depth
-        if root == str(project):
-            found.extend(d + "/" for d in dirs if d.lower() in ("secrets", ".secrets"))
-        dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS and depth < max_depth]
-        for name in files:
-            rel = os.path.relpath(os.path.join(root, name), str(project))
-            if is_secret_path(rel):
-                found.append(rel)
-        if len(found) >= cap:
-            break
-    return sorted(found)[:cap]
+    return secret_names(project, max_depth=max_depth, cap=cap)
 
 
 def _backup_names(project: Path) -> list:

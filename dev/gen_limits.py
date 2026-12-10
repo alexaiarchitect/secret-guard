@@ -67,87 +67,71 @@ GROUPS = [
 ]
 
 _RUN = "the sandbox applies your `Read` deny rules to every process a Bash command starts"
-_ENV = "sandbox `credentials.envVars` deny or mask entries, and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, keep values out"
 
 #: gap id -> (group, control, how)
 CLASSIFICATION = {
-    "gap_script_file": ("code", SANDBOX, _RUN),
-    "gap_shell_script": ("code", SANDBOX, f"{_RUN}; {_ENV}"),
-    "gap_make_target": ("code", SANDBOX, _ENV),
-    "gap_python_concat": ("code", SANDBOX, _RUN),
-    "gap_python_chr": ("code", SANDBOX, _RUN),
-    "gap_python_hex": ("code", SANDBOX, _RUN),
-    "gap_python_b64_exec": ("code", SANDBOX, _RUN),
-    "gap_node_join": ("code", SANDBOX, _RUN),
-    "gap_printf_path": ("computed", SANDBOX, _RUN),
-    "gap_eval_base64": ("computed", SANDBOX, _RUN),
+    "gap_path_in_variables": ("code", SANDBOX, _RUN),
+    "gap_launcher_no_dashdash": (
+        "code",
+        SANDBOX,
+        "`credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands",
+    ),
     "gap_mcp_free_text": (
         "outside",
         DENY,
-        "MCP servers run outside the sandbox; deny the tool (`mcp__<server>__<tool>`) or approve servers one by one",
-    ),
-    "gap_pbpaste": ("indirect", NOTHING, "do not leave a secret on the clipboard while Claude works"),
-    "gap_at_mention": (
-        "untracked",
-        DENY,
-        "a `Read` deny rule, or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings",
-    ),
-    "gap_prompt_aws_secret": (
-        "shapeless",
-        NOTHING,
-        "the value is already in local history; rotate it, and paste names, never values",
+        "MCP servers run outside the sandbox; deny the tool (`mcp__<server>__<tool>`) or approve servers one by one. "
+        "Credential shapes and URL credentials in MCP output are redacted",
     ),
     "gap_post_generic_password": (
         "shapeless",
         NOTHING,
         "a gitleaks pre-commit hook catches some at commit time (audit check SG504)",
     ),
+    "gap_read_rc_shapeless": (
+        "shapeless",
+        DENY,
+        "a `Read` deny rule for the file (for example `Read(~/.zshrc)`, not added by setup); better, keep tokens out "
+        "of startup files. Bash output of the same file gets the assignment redaction",
+    ),
     "gap_git_log_patch": (
         "indirect",
         NOTHING,
-        "rotate a secret that was ever committed; `git log --oneline -S NAME` lists commits without their content",
+        "rotate a secret that was ever committed; `git log --oneline -S NAME` lists commits without their content. "
+        "Credential shapes and secret-named assignments in the output are redacted",
     ),
-    "gap_unknown_launcher": (
-        "code",
-        SANDBOX,
-        "`credentials.envVars` deny or mask entries and the env scrub keep injected values from sandboxed commands",
-    ),
-    "gap_dir_symlink_runtime": (
-        "links",
-        SANDBOX,
-        "the sandbox applies the denied path to its real location too: changelog 2.1.299 fixed sandboxed commands on "
-        "macOS reaching a denied path through a symlink (not tested on Linux)",
-    ),
-    "gap_copy_read_later": ("computed", SANDBOX, _RUN),
     "gap_shell_rc": (
         "indirect",
         DENY,
-        "a `Read(~/.zshrc)` deny rule (not added by setup); better, keep tokens out of startup files",
+        "a `Read(~/.zshrc)` deny rule (not added by setup); better, keep tokens out of startup files. Bash output "
+        "redacts `NAME=value` lines with secret names",
     ),
-    "gap_git_config_read": (
-        "indirect",
-        NOTHING,
-        "keep credentials out of remote URLs; use a credential helper or `gh auth login`",
-    ),
-    "gap_unknown_secret_cli": (
+    "gap_unknown_cli_fictional": (
         "indirect",
         NOTHING,
         "report the CLI so it joins the printer list; until then, do not ask Claude to run it",
     ),
-    "gap_unknown_lister": (
-        "computed",
+    "gap_hardlink_sweep": (
+        "links",
         SANDBOX,
-        "`credentials.files` deny entries and Read deny rules make the file unreadable to sandboxed commands",
+        "`denyRead` for the project's secret files and Read deny rules stop sandboxed commands reading the original; "
+        "a hard link is not covered by `denyRead` (tested live on 2.1.341), so keep hard links out of the project",
     ),
-    "gap_hardlink": (
+    "gap_yaml_block_value": (
+        "shapeless",
+        NOTHING,
+        "keep secrets out of files Claude reads; a value with a credential shape is still redacted",
+    ),
+    "gap_ruby_reverse_join": ("code", SANDBOX, _RUN),
+    "gap_task_runner_shell": (
+        "code",
+        SANDBOX,
+        "`credentials.envVars` deny or mask entries and the env scrub keep values from sandboxed commands",
+    ),
+    "gap_hardlink_elsewhere": (
         "links",
         NOTHING,
-        "path rules match names, and a hard link has a different one; keep secret files out of the project tree",
-    ),
-    "gap_grep_output_no_filename": (
-        "untracked",
-        DENY,
-        "`Read` deny rules apply to Grep on a best-effort basis; credential shapes in the output are still redacted",
+        "the sandbox's `denyRead` does not cover a hard link either (tested live on Claude Code 2.1.341); keep "
+        "hard links to secret files out of the project tree",
     ),
 }
 

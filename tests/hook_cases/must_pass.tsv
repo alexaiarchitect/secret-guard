@@ -326,3 +326,133 @@ v3r_command_v	PreToolUse	Bash	{"command":"command -v node && caffeinate -i npm t
 v3r_arch_npm	PreToolUse	Bash	{"command":"arch -arm64 npm test"}	R9
 v3r_script_npm	PreToolUse	Bash	{"command":"script -q /dev/null npm test"}	R9
 v3r_security_cert	PreToolUse	Bash	{"command":"security find-certificate -a -p"}	R9: certificates are public
+# 0.4.0 guards (c4_): look-alikes of the closed gaps that must stay allowed
+c4_cat_toplevel_readme	PreToolUse	Bash	{"command":"cat \"$(git rev-parse --show-toplevel)/README.md\""}	
+c4_python_join_print	PreToolUse	Bash	{"command":"python3 -c \"print(','.join(xs))\""}	
+c4_python_concat_print	PreToolUse	Bash	{"command":"python3 -c \"print('a' + 'b')\""}	
+c4_node_join_print	PreToolUse	Bash	{"command":"node -e \"console.log(['a','b'].join(','))\""}	
+c4_python_b64_print	PreToolUse	Bash	{"command":"python3 -c \"import base64; print(base64.b64decode('aGk='))\""}	decoding without exec
+c4_npm_run_dashdash_env	PreToolUse	Bash	{"command":"npm run test -- env"}	a package runner passes env to the script
+c4_cargo_run_dashdash	PreToolUse	Bash	{"command":"cargo run -- --env prod"}	
+c4_uv_run_pytest	PreToolUse	Bash	{"command":"uv run -- pytest -q"}	
+c4_kubectl_exec_ls	PreToolUse	Bash	{"command":"kubectl exec -it web -- ls /app"}	
+c4_git_diff_xargs_clean	PreToolUse	Bash	{"command":"git diff --name-only | xargs cat"}	no repository here: nothing listed
+c4_git_diff_src	PreToolUse	Bash	{"command":"cd repo && git diff --name-only -- src | xargs cat"}	only src/ asked for
+c4_ln_src_read	PreToolUse	Bash	{"command":"ln -s src l3 && cat l3/app.ts"}	
+c4_load_dotenv_script	PreToolUse	Bash	{"command":"python3 scripts/load_dotenv_only.py"}	a script that loads .env
+c4_run_script_sources_env	PreToolUse	Bash	{"command":"./scripts/run.sh"}	a script that sources .env
+c4_bash_build_script	PreToolUse	Bash	{"command":"bash scripts/build.sh"}	
+c4_make_test	PreToolUse	Bash	{"command":"make test"}	
+c4_make_build	PreToolUse	Bash	{"command":"make build"}	prerequisite recipes checked too
+c4_make_serve	PreToolUse	Bash	{"command":"make serve"}	a recipe that loads .env
+c4_make_default	PreToolUse	Bash	{"command":"make"}	the first target
+c4_make_dry_run	PreToolUse	Bash	{"command":"make -n print-env"}	make -n only prints the recipe
+c4_printf_src	PreToolUse	Bash	{"command":"cat \"$(printf '%s' src/app.ts)\""}	
+c4_echo_printf	PreToolUse	Bash	{"command":"echo \"$(printf '%s' hello)\""}	
+c4_base64_decode_file	PreToolUse	Bash	{"command":"echo aGk= | base64 -d > out.txt"}	decoding to a file
+c4_cat_readme	PreToolUse	Bash	{"command":"cat README.md docs/../package.json"}	regular files, no hard links
+c4_read_readme	PreToolUse	Read	{"file_path":"@@CWD@@/README.md"}	
+c4_xclip_in	PreToolUse	Bash	{"command":"xclip -selection clipboard -i < README.md"}	writing to the clipboard
+c4_pbcopy	PreToolUse	Bash	{"command":"echo hi | pbcopy"}	
+c4_du_src	PreToolUse	Bash	{"command":"du -sh src"}	
+c4_tree_src	PreToolUse	Bash	{"command":"tree src"}	
+c4_find_src_xargs	PreToolUse	Bash	{"command":"find src -name \"*.ts\" | xargs cat"}	
+c4_docker_ps_xargs	PreToolUse	Bash	{"command":"docker ps -q | xargs docker stop"}	xargs runs no reader
+c4_read_git_config_pre	PreToolUse	Read	{"file_path":"@@CWD@@/.git/config"}	allowed: the output is redacted (PostToolUse)
+c4_post_read_plain	PostToolUse	Read	{"file_path":"@@CWD@@/README.md","_response":{"type":"text","file":{"filePath":"@@CWD@@/README.md","content":"# Demo project\nexport API_URL=http://localhost\n","numLines":2,"startLine":1,"totalLines":2}}}	
+c4_post_mcp_plain	PostToolUse	mcp__db__query	{"sql":"select 1","_response":[{"type":"text","text":"3 rows"}]}	
+c4_post_bash_refs	PostToolUse	Bash	{"command":"cat .env.example","_response":{"stdout":"PATH=/usr/bin:/bin\nNODE_ENV=production\nSECRET_KEY=changeme\nAPI_TOKEN=${API_TOKEN}\nMAX_TOKENS=4096000000\nDB_PASSWORD=<your-password>\nAWS_SECRET_ACCESS_KEY=your-secret-key-here\ntokenizer = cl100k_base\npassword = os.environ[\"DB_PASSWORD\"]\nsecret = self.secret_value\nTOKEN_URL=https://oauth2.example.com/token\nGITHUB_TOKEN=[REDACTED:github-token:40 chars]\n","stderr":"","interrupted":false,"isImage":false}}	references, placeholders, numbers, paths, URLs, dotted names
+c4_post_grep_code	PostToolUse	Grep	{"pattern":"token","path":"@@CWD@@/src","_response":{"mode":"content","numFiles":1,"filenames":[],"content":"src/app.ts:3: const token = process.env.API_TOKEN;\nsrc/app.ts:4: const apiKey = getApiKey(\"name\");","numLines":2}}	
+c4_at_email	UserPromptSubmit		email user@example.com about it	
+c4_at_person	UserPromptSubmit		ask @alice to review the PR	
+c4_at_env_example	UserPromptSubmit		see @.env.example for the names	
+c4_at_src_env	UserPromptSubmit		look at @src/env.ts please	
+c4_aws_long	UserPromptSubmit		aws secret is @@AWSLONG@@	42 characters: not an AWS secret key
+c4_aws_words	UserPromptSubmit		the aws docs say secret keys are 40 characters long	
+c4_write_marker_code	PreToolUse	Write	{"file_path":"@@CWD@@/src/redact.py","content":"msg = \"[REDACTED:\" + name + \"]\"\n"}	code that builds a marker
+c4_skill_git_status	PreSkillShellCommand	Bash	{"command":"git status --short"}	
+c4_skill_npm_test	PreSkillShellCommand	Bash	{"command":"npm test"}	
+c4_python_module	PreToolUse	Bash	{"command":"python3 -m http.server 8000"}	
+c4_node_modules_bin	PreToolUse	Bash	{"command":"./node_modules/.bin/jest --ci"}	installed tools are not read as project scripts
+# 0.4.0 adversarial review (c4r_)
+c4r_1_after_ln	PreToolUse	Bash	{"command":"cat README.md"}	0.4.0 review: taint poisoning	{"command":"ln -s \"$PWD/node_modules/.bin/eslint\" ./"}
+c4r_1_after_cp_parent	PreToolUse	Bash	{"command":"cat README.md"}	0.4.0 review: taint poisoning	{"command":"cp -r secrets .."}
+c4r_2_0	PreToolUse	Bash	{"command":"git commit -m \"add --show-secrets flag\""}	review: reveal flag inside quoted text
+c4r_2_1	PreToolUse	Bash	{"command":"grep -r -- --show-secrets docs"}	review: reveal flag inside quoted text
+c4r_2_2	PreToolUse	Bash	{"command":"rg -e '--plaintext' src"}	review: reveal flag inside quoted text
+c4r_2_3	PreToolUse	Bash	{"command":"echo \"--reveal\""}	review: reveal flag inside quoted text
+c4r_3_case	PreToolUse	Bash	{"command":"bash scripts/case_env.sh"}	review: an ordinary script
+c4r_3_usage	PreToolUse	Bash	{"command":"bash scripts/usage.sh"}	review: an ordinary script
+c4r_3_print	PreToolUse	Bash	{"command":"python3 scripts/hint.py"}	review: an ordinary script
+c4r_3_exists	PreToolUse	Bash	{"command":"python3 scripts/check_env.py"}	review: an ordinary script
+c4r_4_doc	PreToolUse	Write	{"file_path":"@@CWD@@/docs/redaction.md","content":"Output shows `[REDACTED:github-token:40 chars]` in place of the value.\n"}	review: redaction marker
+c4r_5_xsel_in	PreToolUse	Bash	{"command":"xsel -bi < README.md"}	review: clipboard
+c4r_9_pass_npm_run	PreToolUse	Bash	{"command":"npm run test -- env"}	review: launcher or reveal flag
+c4r_9_pass_grep_decrypt	PreToolUse	Bash	{"command":"grep -rn -- --decrypt src"}	review: launcher or reveal flag
+c4r_14_pass0	PreToolUse	Bash	{"command":"python3 -c \"print(chr(65))\""}	review: interpreter obfuscation
+c4r_14_pass1	PreToolUse	Bash	{"command":"python3 -c \"x='abc'; print(x[::-1])\""}	review: interpreter obfuscation
+c4r_14_pass2	PreToolUse	Bash	{"command":"python3 -c \"print(open('README.md').read())\""}	review: interpreter obfuscation
+c4r_14_pass3	PreToolUse	Bash	{"command":"node -e \"console.log([3,2,1].reverse())\""}	review: interpreter obfuscation
+c4r_13_pass0	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"curl -H \"Authorization: Bearer $TOKEN\"\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_pass1	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"PASSWORD=\"${DB_PASSWORD}\"\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_13_pass2	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"tokenizer = cl100k_base\n","stderr":"","interrupted":false,"isImage":false}}	review: assignment redaction
+c4r_gpg_decrypt_to_file	PreToolUse	Bash	{"command":"gpg --decrypt notes.gpg > notes.txt"}	review: a reveal flag with the output going to a file
+c4r_uv_run_pytest	PreToolUse	Bash	{"command":"uv run pytest -q"}	review: launcher running an ordinary command
+c4r_poetry_run_pytest	PreToolUse	Bash	{"command":"poetry run pytest -q"}	
+c4r_npm_exec_tsc	PreToolUse	Bash	{"command":"npm exec -- tsc --noEmit"}	
+c4r_tr_newlines_xargs	PreToolUse	Bash	{"command":"cat srcfiles.txt | tr '\\n' ' ' | xargs cat"}	tr without letter ranges is not a decoder
+c4r_rev_display	PreToolUse	Bash	{"command":"echo hello | rev"}	
+c4r_ln_shared_config	PreToolUse	Bash	{"command":"ln -s ../shared/config.json ./"}	
+c4r_cat_after_snapshot_elsewhere	PreToolUse	Bash	{"command":"cat src/app.ts"}	a tainted copy elsewhere does not taint the project	{"command":"cp -R . /tmp/sgsnap9"}
+c4r_xsel_pipe_in	PreToolUse	Bash	{"command":"echo hi | xsel -b"}	xsel reads its input from a pipe
+c4r_osascript_set_clipboard	PreToolUse	Bash	{"command":"osascript -e 'set the clipboard to \"hi\"'"}	
+c4r_md_marker_example	PreToolUse	Edit	{"file_path":"@@CWD@@/CHANGELOG.md","old_string":"a","new_string":"`DB_PASSWORD=[REDACTED:assignment:21 chars]`"}	documentation of the marker
+# 0.4.0 second adversarial review (c4s_)
+c4s_A0	PreToolUse	Bash	{"command":"node -e \"const l=require('fs').readFileSync('package.json','utf8').split('\\n').reverse(); console.log(l[0])\""}	second review: ordinary code (prim outside the sink argument)
+c4s_A1	PreToolUse	Bash	{"command":"python3 - <<'PY'\nimport subprocess\nout = subprocess.check_output([\"git\", \"log\", \"--format=%s\"]).decode()\nprint(out.splitlines()[::-1][:5])\nPY"}	second review: ordinary code (prim outside the sink argument)
+c4s_A2	PreToolUse	Bash	{"command":"node <<'JS'\nconst parts = ['a','b'].reverse();\nconsole.log(`x ${parts}`);\nJS"}	second review: ordinary code (prim outside the sink argument)
+c4s_A3	PreToolUse	Bash	{"command":"node -e \"console.log(`${[3,1,2].sort().reverse()}`)\""}	second review: ordinary code (prim outside the sink argument)
+c4s_A4	PreToolUse	Bash	{"command":"python3 -c \"import json; rows=json.load(open('data.json')); print(sorted(rows)[::-1])\""}	second review: ordinary code (prim outside the sink argument)
+c4s_A5	PreToolUse	Bash	{"command":"python3 -c \"import base64; print(base64.b64decode(open('blob.b64').read()))\""}	second review: ordinary code (prim outside the sink argument)
+c4s_A6	PreToolUse	Bash	{"command":"python3 -c \"print(bytearray(open('fw.bin','rb').read())[:4])\""}	second review: ordinary code (prim outside the sink argument)
+c4s_A7	PreToolUse	Bash	{"command":"node -e \"console.log(decodeURIComponent(require('fs').readFileSync('q.txt','utf8')))\""}	second review: ordinary code (prim outside the sink argument)
+c4s_A8	PreToolUse	Bash	{"command":"python3 -c \"s='%c' % 65; open('out.txt','w').write(s)\""}	second review: ordinary code (prim outside the sink argument)
+c4s_B0	PreToolUse	Bash	{"command":"python3 scripts/ci.py"}	second review: environment passed on, not printed
+c4s_B1	PreToolUse	Bash	{"command":"python3 scripts/run_tests.py"}	second review: environment passed on, not printed
+c4s_B2	PreToolUse	Bash	{"command":"node scripts/spawn.js"}	second review: environment passed on, not printed
+c4s_B3	PreToolUse	Bash	{"command":"python3 scripts/list_names.py"}	second review: environment passed on, not printed
+c4s_B4	PreToolUse	Bash	{"command":"python3 scripts/cfg.py"}	second review: environment passed on, not printed
+c4s_D0	PreToolUse	Bash	{"command":"qpdf --decrypt locked.pdf unlocked.pdf"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D1	PreToolUse	Bash	{"command":"pulumi stack output --show-secrets=false"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D2	PreToolUse	Bash	{"command":"age --decrypt -i key.txt -o secrets.json secrets.age"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D3	PreToolUse	Bash	{"command":"gpg --decrypt -o backup.tar backup.tar.gpg"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D4	PreToolUse	Bash	{"command":"gpg --output out.txt --decrypt msg.asc"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D5	PreToolUse	Bash	{"command":"ansible-vault decrypt --output decrypted.yml vault.yml"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D6	PreToolUse	Bash	{"command":"openssl enc -d -aes-256-cbc -in a.enc -out a.txt -pass file:./pw.txt"}	second review: decryption to a file, or a reveal flag turned off
+c4s_D7	PreToolUse	Bash	{"command":"sops -d secrets.enc.yaml > secrets.dec.yaml"}	second review: decryption to a file, or a reveal flag turned off
+c4s_E0	PreToolUse	Bash	{"command":"cd src && grep -rn TODO ."}	second review: cd before a sweep, json.tool
+c4s_E1	PreToolUse	Bash	{"command":"cd src && rg TODO"}	second review: cd before a sweep, json.tool
+c4s_E2	PreToolUse	Bash	{"command":"echo 'eyJhIjoxfQ==' | base64 --decode | python3 -m json.tool"}	second review: cd before a sweep, json.tool
+c4s_Tpass	PreToolUse	Bash	{"command":"echo hello | sed s/h/j/ | cat"}	second review: text edited, not run
+c4s_Lp0	PreToolUse	Bash	{"command":"pnpm -r exec tsc --noEmit"}	second review: launcher running an ordinary command
+c4s_Lp1	PreToolUse	Bash	{"command":"uvx ruff check ."}	second review: launcher running an ordinary command
+c4s_Lp2	PreToolUse	Bash	{"command":"flock /tmp/l npm test"}	second review: launcher running an ordinary command
+c4s_Lp3	PreToolUse	Bash	{"command":"nodemon --exec \"npm test\""}	second review: launcher running an ordinary command
+c4s_M5	PreToolUse	Bash	{"command":"echo 'see [REDACTED:assignment:20 chars] in the docs' > docs/readme-notes.md"}	second review: redaction marker
+c4s_C0	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"token_type=bearer&expires_in=3600\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C1	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"SORT_KEY=created_at\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C2	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"  \"sort_key\": \"created_at\",\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C3	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"foreign_key=author_id\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C4	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"idempotency_key=order_12345_retry\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C5	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"SSH_KEY_PATH=deploy_key\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C6	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"GPG_KEY_ID=ABCDEF0123456789\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C7	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"  secretName: my-app-secrets\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C8	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"  \"secretArn\": \"arn:aws:secretsmanager:us-east-1:123:secret:app\",\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C9	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"    passwordField: 'password_confirmation',\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C10	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"\"api_key_header\": \"X-Api-Key\"\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C11	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"TokenType: BearerToken\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_C12	PostToolUse	Bash	{"command":"cat x","_response":{"stdout":"Bump deps; secret: rotation docs updated\n","stderr":"","interrupted":false,"isImage":false}}	second review: not a secret assignment
+c4s_D_gpg_output	PreToolUse	Bash	{"command":"gpg -d --output /tmp/sgdec1 x.gpg"}	second review: decryption to a file
+c4s_Di_ditto_tmp	PreToolUse	Bash	{"command":"ditto secrets /tmp/sgditto"}	second review: ditto to a folder of its own
+c4s_zcat_python	PreToolUse	Bash	{"command":"zcat data.json.gz | python3 -m json.tool"}	decompressed data is not a decoder
+c4s_jest_no_mask	PreToolUse	Bash	{"command":"jest --no-mask"}	second review: a test runner flag of the same name

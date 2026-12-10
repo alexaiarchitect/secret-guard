@@ -5,17 +5,17 @@
   "bash": "3.2.57(1)-release",
   "platform": "darwin-arm64",
   "must_block": {
-    "count": 556,
-    "blocked": 556,
+    "count": 796,
+    "blocked": 796,
     "block_rate": 1.0
   },
   "must_pass": {
-    "count": 323,
+    "count": 450,
     "blocked": 0,
     "false_positive_rate": 0.0
   },
   "known_gaps": {
-    "count": 25,
+    "count": 13,
     "now_blocked": 0
   },
   "latency_ms": {
@@ -39,6 +39,26 @@
       "what": "PostToolUse, 3680 bytes of output",
       "mean": 15.1,
       "p95": 15.4
+    },
+    "post_read": {
+      "what": "PostToolUse Read, 3680 bytes of content",
+      "mean": 15.9,
+      "p95": 16.2
+    },
+    "prompt_at": {
+      "what": "look at @src/module1/index.ts and fix the failing test",
+      "mean": 12.6,
+      "p95": 12.8
+    },
+    "bash_taint": {
+      "what": "cat src/module1/index.ts (store of 50)",
+      "mean": 27.1,
+      "p95": 27.7
+    },
+    "post_big": {
+      "what": "PostToolUse, 5000 lines with secret-named assignments and URL passwords",
+      "mean": 358.5,
+      "p95": 367.1
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "secret-guard",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Safe secret handling for Claude Code: hooks that block reads of secret files and environment dumps, a setup that proposes deny rules and sandbox settings with a diff, a read-only audit, and a names-not-values guide.",
   "author": {
     "name": "Alex",

@@ -148,14 +148,19 @@ def test_table_sizes_and_shape():
     sizes = {t: len(_rows(t)) for t in ("must_block", "must_pass", "known_gaps")}
     assert sizes["must_block"] >= 80
     assert sizes["must_pass"] >= 120
-    assert sizes["known_gaps"] >= 15
+    # 0.4.0 closed 21 of the 25 rows of 0.3.0 and added 5 residuals
+    assert sizes["known_gaps"] >= 5
     ids = []
     for t in sizes:
         for row in _rows(t):
-            assert len(row) == 5, row
-            assert row[1] in ("PreToolUse", "PostToolUse", "UserPromptSubmit"), row
+            # a sixth column, when present, is a Bash call run first in the same session (cross-call rows)
+            assert len(row) in (5, 6), row
+            assert row[1] in ("PreToolUse", "PostToolUse", "UserPromptSubmit", "PreSkillShellCommand"), row
             if row[1] != "UserPromptSubmit":
                 json.loads(re.sub(r"@@[A-Z]+@@", "X", row[3]))
+            if len(row) == 6:
+                assert t != "known_gaps", row
+                assert set(json.loads(row[5])) == {"command"}, row
             ids.append(row[0])
     assert len(ids) == len(set(ids)), "duplicate case ids"
 
@@ -408,7 +413,7 @@ def test_interpreter_env_reason_names_shell_forms():
 def test_hooks_json_structure():
     data = json.loads((HOOKS / "hooks.json").read_text())
     hooks = data["hooks"]
-    assert set(hooks) == {"PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart"}
+    assert set(hooks) == {"PreToolUse", "PreSkillShellCommand", "PostToolUse", "UserPromptSubmit", "SessionStart"}
     assert hooks["PreToolUse"][0]["matcher"] == "*"
     assert set(hooks["PostToolUse"][0]["matcher"].split("|")) == {
         "Write",
@@ -417,7 +422,13 @@ def test_hooks_json_structure():
         "Bash",
         "PowerShell",
         "Grep",
+        "Read",
+        "mcp__.*",
     }
+    # a skill's or command's inline !`...` shell line skips PreToolUse (Claude Code 2.1.332+): the same script denies it
+    skill = hooks["PreSkillShellCommand"]
+    assert len(skill) == 1 and skill[0]["matcher"] == "Bash|PowerShell"
+    assert skill[0]["hooks"][0]["args"] == hooks["PreToolUse"][0]["hooks"][0]["args"]
     assert "matcher" not in hooks["UserPromptSubmit"][0]
     for event, groups in hooks.items():
         for group in groups:
@@ -1026,3 +1037,172 @@ def test_large_input_is_read_whole(tmp_path):
     filler = "echo " + "x" * 40000
     assert decision(pre("Bash", {"command": filler + "\ncat .env"}, cwd=str(tmp_path))) == "deny"
     assert decision(pre("Bash", {"command": filler + "\nnpm test\n"}, cwd=str(tmp_path))) == "pass"
+
+
+# ------------------------------------------------------------------ 0.4.0: output shapes, inline shell, taint store
+
+
+def _parser_path(tmp_path, mode):
+    if not _mode_available(mode):
+        pytest.skip(f"{mode} is not installed")
+    hide = {"python3", "python"} if mode == "jq" else {"jq"}
+    return _restricted_path(tmp_path, hide)
+
+
+def _post(tool, tool_input, response, path, cwd):
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "cwd": str(cwd),
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "tool_response": response,
+    }
+    return run_hook("post-tool-use.sh", payload, path=path, cwd=str(cwd))
+
+
+@pytest.mark.parametrize("mode", ["jq", "python"])
+def test_read_redaction_keeps_the_read_shape(tmp_path, mode):
+    # verified live on 2.1.341: an updatedToolOutput of another shape is silently ignored, so every key must stay
+    path = _parser_path(tmp_path, mode)
+    url = "https://bob:" + "FAKEpass" + "word1@example.com/org/repo.git"
+    response = {
+        "type": "text",
+        "file": {
+            "filePath": str(tmp_path / ".git" / "config"),
+            "content": f'[remote "origin"]\n\turl = {url}\n',
+            "numLines": 2,
+            "startLine": 1,
+            "totalLines": 2,
+        },
+    }
+    proc = _post("Read", {"file_path": response["file"]["filePath"]}, response, path, tmp_path)
+    assert decision(proc) == "redact", proc.stderr
+    new = json.loads(proc.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+    assert set(new) == {"type", "file"} and new["type"] == "text"
+    assert set(new["file"]) == {"filePath", "content", "numLines", "startLine", "totalLines"}
+    for key in ("filePath", "numLines", "startLine", "totalLines"):
+        assert new["file"][key] == response["file"][key]
+    assert "FAKEpass" not in new["file"]["content"] and "[REDACTED:url-credential:" in new["file"]["content"]
+    assert b"FAKEpass" not in proc.stdout
+
+
+@pytest.mark.parametrize("mode", ["jq", "python"])
+def test_read_output_other_shapes_block(tmp_path, mode):
+    path = _parser_path(tmp_path, mode)
+    response = {"type": "notebook", "file": {"filePath": "a.ipynb", "cells": [{"source": "t = '" + FAKE_GHP + "'"}]}}
+    proc = _post("Read", {"file_path": "a.ipynb"}, response, path, tmp_path)
+    assert decision(proc) == "block"
+    assert FAKE_GHP.encode() not in proc.stdout
+
+
+@pytest.mark.parametrize("mode", ["jq", "python"])
+def test_mcp_redaction_keeps_the_content_array(tmp_path, mode):
+    path = _parser_path(tmp_path, mode)
+    response = [
+        {"type": "text", "text": "token " + FAKE_GHP},
+        {"type": "image", "data": "AAAA", "mimeType": "image/png"},
+    ]
+    proc = _post("mcp__db__query", {"sql": "select 1"}, response, path, tmp_path)
+    assert decision(proc) == "redact"
+    new = json.loads(proc.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+    assert isinstance(new, list) and len(new) == 2
+    assert new[1] == response[1]
+    assert new[0]["type"] == "text" and FAKE_GHP not in new[0]["text"] and "[REDACTED:github-token:" in new[0]["text"]
+
+
+@pytest.mark.parametrize("mode", ["jq", "python"])
+def test_read_and_mcp_get_no_assignment_redaction(tmp_path, mode):
+    path = _parser_path(tmp_path, mode)
+    text = "DB_PASSWORD=" + "correct-" + "horse-battery\n"
+    read = {"type": "text", "file": {"filePath": "x", "content": text, "numLines": 1, "startLine": 1, "totalLines": 1}}
+    assert decision(_post("Read", {"file_path": "x"}, read, path, tmp_path)) == "pass"
+    assert decision(_post("mcp__x__y", {}, [{"type": "text", "text": text}], path, tmp_path)) == "pass"
+    bash = {"stdout": text, "stderr": "", "interrupted": False, "isImage": False}
+    proc = _post("Bash", {"command": "cat x"}, bash, path, tmp_path)
+    assert decision(proc) == "redact"
+    out = json.loads(proc.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+    assert out["stdout"] == "DB_PASSWORD=[REDACTED:assignment:21 chars]\n"
+
+
+def _skill(command, tmp_path, tool="Bash"):
+    payload = {
+        "hook_event_name": "PreSkillShellCommand",
+        "cwd": str(tmp_path),
+        "tool_name": tool,
+        "tool_input": {"command": command},
+        "tool_use_id": "toolu_x:preamble-0",
+        "command_name": "plugin:peek",
+        "command_source": "plugin",
+        "invoked_by": "user",
+    }
+    return run_hook("pre-tool-use.sh", payload, cwd=str(tmp_path))
+
+
+def test_skill_inline_shell_ask_becomes_deny(tmp_path):
+    proc = _skill("pbpaste", tmp_path)
+    assert decision(proc) == "deny"
+    reason = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert '"plugin:peek"' in reason and "cannot ask" in reason
+    # the PreToolUse output format is what denies the event (verified live on 2.1.341)
+    assert json.loads(proc.stdout)["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+    assert decision(_skill("git status --short", tmp_path)) == "pass"
+
+
+def _pre_session(command, tmp_path, data, sid="sess-1"):
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "session_id": sid,
+        "cwd": str(tmp_path),
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+    }
+    env = {"CLAUDE_PLUGIN_DATA": str(data)} if data is not None else {"CLAUDE_PLUGIN_DATA": ""}
+    return run_hook("pre-tool-use.sh", payload, env_extra=env, cwd=str(tmp_path))
+
+
+def test_taint_store_follows_a_copy_into_a_later_call(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / ".env").write_text("STRIPE_SECRET_KEY=" + FAKE_ENV_VALUE + "\n")
+    data = tmp_path / "data"
+    data.mkdir()
+    snap = tmp_path / "snap"
+    assert decision(_pre_session(f"cp -R . {snap}", proj, data)) == "pass"
+    store = data / "taint" / "sess-1"
+    assert store.is_file()
+    assert oct(store.parent.stat().st_mode & 0o777) == "0o700"
+    assert oct(store.stat().st_mode & 0o777) == "0o600"
+    text = store.read_text()
+    assert FAKE_ENV_VALUE not in text
+    assert all(line.startswith("/") for line in text.splitlines())
+    assert decision(_pre_session(f"cat {snap}/notes.txt", proj, data)) == "deny"
+    # another session, and a hook without CLAUDE_PLUGIN_DATA, keep the 0.3.0 behaviour
+    assert decision(_pre_session(f"cat {snap}/notes.txt", proj, data, sid="sess-2")) == "pass"
+    assert decision(_pre_session(f"cat {snap}/notes.txt", proj, None)) == "pass"
+
+
+def test_taint_store_ignores_poisoned_lines(tmp_path):
+    (tmp_path / ".env").write_text("STRIPE_SECRET_KEY=" + FAKE_ENV_VALUE + "\n")
+    data = tmp_path / "data"
+    (data / "taint").mkdir(parents=True)
+    (data / "taint" / "s").write_text("relative/path\n/\x01bad\n" + "/" + "x" * 5000 + "\n")
+    assert decision(_pre_session("cat README.md", tmp_path, data, sid="s")) == "pass"
+    # a session id is reduced to letters, digits, _ and -: no path can escape the store folder
+    assert decision(_pre_session(f"cp -R . {tmp_path}/c", tmp_path, data, sid="../../evil")) == "pass"
+    assert not (tmp_path / "evil").exists()
+    assert (data / "taint" / "evil").is_file()
+
+
+def test_session_start_prunes_old_taint_files(tmp_path):
+    taint = tmp_path / "taint"
+    taint.mkdir()
+    old, new = taint / "old", taint / "new"
+    old.write_text("/tmp/x\n")
+    new.write_text("/tmp/y\n")
+    past = time.time() - 9 * 86400
+    os.utime(old, (past, past))
+    proc = run_hook(
+        "session-start.sh", {"hook_event_name": "SessionStart"}, env_extra={"CLAUDE_PLUGIN_DATA": str(tmp_path)}
+    )
+    assert proc.returncode == 0
+    assert not old.exists() and new.exists()

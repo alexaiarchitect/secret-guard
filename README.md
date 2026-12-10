@@ -40,7 +40,8 @@ Then, in a project:
 
 ### Enforce: hooks
 
-Four hooks ship with the plugin. The three guards are set to fail closed (`onFailure: "block"` and an explicit
+Five hooks ship with the plugin (four scripts; PreToolUse and PreSkillShellCommand share one). The guards are set to
+fail closed (`onFailure: "block"` and an explicit
 timeout); on an internal error PreToolUse and PostToolUse exit 2, and UserPromptSubmit returns a block decision, so
 its output is never blank when it fails:
 
@@ -66,11 +67,38 @@ its output is never blank when it fails:
   denied while `op run -- npm start` passes. A Grep tool call is not denied but rewritten (`updatedInput`) with an
   exclusion glob for secret files. Templates such as `.env.example`, certificate and public-key names, and
   certificate-inspecting `openssl` subcommands pass. Edits to Claude Code settings files ask for approval instead.
+  Since 0.4.0 it also: decodes constant `printf`/`echo` substitutions (`cat "$(printf '\x2eenv')"`) and denies decoded
+  data run by `eval`, `sh -c` or `source` or read by a reader (`base64 -d`, `xxd -r`, `rev`); folds joined string
+  literals and `\x`/octal/`\u` escapes in interpreter code and denies file names built from `chr()`,
+  `fromCharCode`, `join`, hex or base64, and `exec`/`eval` of decoded code (`hooks/patterns/code-obfuscation.txt`);
+  compares an existing file with the secret files nearby (`test -ef`), so a hard link to `.env` is caught; follows
+  `du`, `tree`, `git ls-tree` and `git diff --name-only` into `| xargs <reader>`, and asks when the names come from a
+  command it does not model (`mdfind`, `git status`); checks the command after `--` of any `X run|exec ... --`
+  launcher except package runners (`uv run -- env` is denied, `npm run test -- env` passes), plus `hcp vault-secrets
+  run`, `esc run`, `phase run`, `uv run`, `poetry run`, `npm exec` and similar, generic reveal flags as option words
+  (`--show-secrets`, `--reveal`, `--with-decryption`, `--plaintext`, `--unmask`; `--decrypt` of gpg, age, sops and
+  similar unless it writes a file, which is then treated as a copy of secrets) and more printers (`pulumi config get`, `esc open`, `phase secrets get`); **asks** before printing
+  the clipboard (`pbpaste`, `xclip -o`, `xsel -o`, `wl-paste`, `Get-Clipboard`, `tmux show-buffer`) and before running a script file or
+  `make` target (at most 64 KB) whose text dumps the whole environment or reads a secret file (loading `.env` with
+  `source`, `load_dotenv()` or `--env-file` passes); denies a Write or Edit that would write a
+  `[REDACTED:...]` marker back over a real value; and remembers copies across calls (below).
+- **PreSkillShellCommand** (Claude Code 2.1.332+) runs the same checks on a skill's or command's inline
+  `` !`...` `` shell lines, which never reach PreToolUse. It can only deny, so an ask becomes a deny there, and the
+  reason names the skill or command.
 - **PostToolUse** checks files written by Write, Edit and NotebookEdit for credential-shaped values and tells Claude
-  to move them out, replaces credential-shaped text in Bash output with `[REDACTED:<pattern>:<N> chars]` (including a
-  password written into a URL before the host, as in a git remote), and withholds Grep result lines that come from a
-  secret file.
-- **UserPromptSubmit** stops a prompt that contains a recognisable token (by default; see the `prompt_check` option).
+  to move them out, replaces credential-shaped text in Bash and PowerShell output with
+  `[REDACTED:<pattern>:<N> chars]` (including a password written into a URL before the host, as in a git remote),
+  and withholds Grep result lines that come from a secret file. In Bash, PowerShell and Grep output it also redacts
+  the value of a secret-named assignment (`DB_PASSWORD=...`, `export GITHUB_TOKEN=...`, `"apiKey": "..."`, 8
+  characters or more), keeping the name: `DB_PASSWORD=[REDACTED:assignment:21 chars]`. References (`$X`,
+  `process.env.X`), numbers, paths, URLs and placeholders (`changeme`, `your-...`) are left alone. Since 0.4.0 it
+  redacts credential shapes and URL passwords in the content of a Read (`file.content`) and in the text of MCP tool
+  results too, keeping the tool's output shape exactly (Claude Code ignores a rewritten output of another shape);
+  Read and MCP output gets no assignment redaction.
+- **UserPromptSubmit** stops a prompt that contains a recognisable token (by default; see the `prompt_check` option),
+  a 40-character AWS secret access key on a line that names one, or an `@`-mention of a secret file (`@.env`,
+  `@"secrets/x"`): Claude Code attaches a mentioned file without any tool call, so this is the only hook that can stop
+  it. A mention is blocked in `warn` mode too, because a warning cannot keep the attachment out.
 - **SessionStart** adds one paragraph of context: handle secrets by name, and run the audit if no `.env` deny rule
   was found.
 
@@ -81,6 +109,14 @@ A blocked call, as Claude receives it (`cat .env` in a Bash call):
 ```
 
 No hook prints a secret value: reasons name the file, the variable or the pattern, never what it holds.
+
+**Session state and privacy.** To follow a copy into a later call (`cp -R . /tmp/snap` now, `cat
+/tmp/snap/secrets/x` next), PreToolUse keeps one small file per session in the plugin's data folder
+(`$CLAUDE_PLUGIN_DATA/taint/<session id>`, plus `<session id>.tops` with the first two folders of each entry; folder
+mode 700, file mode 600). It holds absolute paths of copy and link destinations only, never a value or a command;
+lines that are not plain absolute paths never match. Nothing is evicted: at 64 KB (about 1000 entries) a command
+that would add a copy is denied; start a new session then. SessionStart deletes files older than 7 days. Nothing leaves the machine. Without a session id or the data
+folder (hooks loaded from a `--settings` file get none), the hook quietly keeps the within-one-command behaviour.
 
 ### Audit: `/secret-guard:audit`
 
@@ -100,7 +136,9 @@ for the session counts (info finding SG112). It also reports what a repository's
 or send without the trust dialog in `claude -p` runs: hooks (SG407), base-URL, proxy or `NODE_OPTIONS` overrides
 (SG408), credential helpers (SG409) and pre-approved MCP servers (SG410), by key and event name only; and, as
 information, whether file-tool reads outside the project are refused (SG014) and whether OpenTelemetry content
-logging sends unredacted tool output to a collector (SG305). The checks are listed in
+logging sends unredacted tool output to a collector (SG305). Since 0.4.0 it also reports secret files in the project
+that sandboxed commands could read while the sandbox is on (SG212), whether `@file` mentions are on (SG306, info),
+and a password in a git remote URL in `.git/config` (SG506; the remote's name only). The checks are listed in
 [skills/audit/references/checks.md](skills/audit/references/checks.md).
 
 From a run on an unconfigured project (excerpt):
@@ -121,8 +159,11 @@ not be parsed).
 ### Set up: `/secret-guard:setup`
 
 Writes what a plugin cannot ship: `Read` deny rules for secret files and home credential stores, deny rules for
-environment dumps, `curl` and `wget`, ask rules for `git push` and `WebFetch`, `.gitignore` lines, and for each person
-a strict sandbox with credential `deny` or `mask` entries. It only adds; it never removes or loosens a rule, never
+environment dumps, `curl` and `wget`, ask rules for `git push` and `WebFetch`, `.gitignore` lines,
+`sandbox.filesystem.denyRead` entries for the project's secret files (project settings; found by name, never opened),
+and for each person a strict sandbox with credential `deny` or `mask` entries and an explicit
+`sandbox.credentials.preset: "standard"`. `--disable-file-mentions` (user target, opt-in) also turns `@file`
+mentions off. It only adds; it never removes or loosens a rule, never
 adds an allow rule, and refuses a settings file it cannot parse. Its preview prints only the entries it would add,
 plus key paths and counts for what a file already holds; a value already in a file is never printed. It writes only
 with `--apply`, after a timestamped backup next to the file (`*.bak-*`, which setup adds to `.gitignore` because the
@@ -234,11 +275,12 @@ are separate: a file in `allowed_paths` that a `Read` deny rule covers is still 
   or a program that runs outside the sandbox can get past it. [docs/limits.md](docs/limits.md) lists every known gap
   from the test suite and the control that covers each one.
 - **Residual gaps the review accepted.** A relative path after a `cd` whose target is not literal may be resolved
-  against the wrong folder; `~-`, `$OLDPWD` and parameter operations on `$PWD` are not resolved. A secret copied or
-  archived under another name is followed only within one command: copied in one tool call and read in the next, it
-  is not. A tool that loads a secret file and prints it but is not on the printer list passes (please report it). A
-  symbolic link created by the same command under a computed name, or created dangling and pointed at a secret later,
-  is not resolved (links that exist, chains included, are). Hard links and script files are not detected.
+  against the wrong folder; `~-`, `$OLDPWD` and parameter operations on `$PWD` are not resolved. A tool that loads a
+  secret file and prints it but is not on the printer list, and has no generic reveal flag, passes (please report
+  it). A file name assembled in variables inside interpreter code (`p='.e';q='nv';open(p+q)`), a launcher not on the
+  list and used without `--`, and a hard link to a secret file outside the folders the check reads (the session and
+  project folders, the operand's folder, one level below each) pass. A script or build recipe over 64 KB, or code a
+  script reaches indirectly, is not read; the script check asks, it does not deny.
 - **Grep tool limits.** The Grep tool is rewritten to exclude secret files (with a `type` filter too, when a secret
   file of that type is in reach), and file-name-only results list the names of secret files. In auto permission
   mode, Claude Code can deny a rewritten Grep call (the documentation says so for any `updatedInput` without a
@@ -276,9 +318,14 @@ are separate: a file in `allowed_paths` that a `Read` deny rule covers is still 
   2.1.341 the sandbox also hides saved SSH and cloud logins from sandboxed commands by default, unless
   `sandbox.credentials.preset` is `"none"` (the audit reports that as SG211); in some Claude Desktop sessions that
   hiding is paused.
-- **`@file` mentions need the `Read` deny rule.** A file mentioned with `@` is inserted without a tool call, so no hook
-  sees it. Only a `Read` deny rule (or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in your shell, user or managed settings)
-  stops it. The audit reports its absence as SG002.
+- **`@file` mentions.** A file mentioned with `@` is attached without a tool call, so no tool hook sees it, and
+  PostToolUse cannot redact it. Since 0.4.0 the UserPromptSubmit hook blocks a prompt that @-mentions a secret file
+  by name (verified live on 2.1.341, in `-p` mode too); a `Read` deny rule, or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`
+  in your shell, user or managed settings (`setup --target user --disable-file-mentions`), also stop it. The audit
+  reports a missing deny rule as SG002 and mentions being on as SG306 (info).
+- **Hard links and the sandbox.** The sandbox's `sandbox.filesystem.denyRead` stops `cat` and a script from reading
+  a denied file, but not through a hard link to it (tested live on 2.1.341). setup's `--target project` writes
+  `denyRead` entries for the project's secret files; the hook's hard-link check covers links next to them.
 - **`--safe-mode` and `--bare` unload the hooks.** `claude --safe-mode` loads no plugin you installed yourself, and
   `claude --bare` runs no installed plugin's hooks. Deny rules and the sandbox still apply in both. The documentation
   says a plugin force-enabled in managed settings keeps its hooks in `--safe-mode` from Claude Code 2.1.326; that has

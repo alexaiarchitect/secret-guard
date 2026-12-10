@@ -60,6 +60,7 @@ listed separately as `existing` / "Exists here".
 | SG209 | medium | `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands` hold booleans in every scope (setup never rewrites another type; it warns) | set true or false by hand |
 | SG210 | medium | every `sandbox.credentials` entry has mode `deny` or `mask` (entries are named by index, never by value) | fix the mode by hand |
 | SG211 | low | no scope sets `sandbox.credentials.preset` to `"none"`, which since Claude Code 2.1.341 lets sandboxed commands read saved SSH, cloud and similar logins again (honoured from user and managed settings; a project or local value is reported as ignored) | remove it; re-allow one location with `sandbox.filesystem.allowRead` in user settings |
+| SG212 | medium | with the sandbox on, every secret-named file the audit finds in the project (names only, never opened) is in `sandbox.filesystem.denyRead` (any scope; `./` entries in project or local settings) or covered by a Read deny rule. A hard link to a denied file is not covered by `denyRead` (tested on Claude Code 2.1.341) | `setup --target project` adds `denyRead` entries for the files it finds |
 
 ## SG3xx: environment
 
@@ -70,6 +71,7 @@ listed separately as `existing` / "Exists here".
 | SG303 | high | no `ANTHROPIC_API_KEY` key in any settings `env` | remove it; use a helper or login |
 | SG304 | low | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` not in project or local `env` (ignored there) | set it in shell or user settings |
 | SG305 | info | none of `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES` is `1` in the shell, user or managed `env` (telemetry captures tool output before PostToolUse redaction) | turn them off unless the collector may hold secrets |
+| SG306 | info | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` is set in the shell, user or managed `env`. Without it, secret-guard's prompt hook still blocks a prompt that @-mentions a secret file | optional: `setup --target user --disable-file-mentions` |
 
 ## SG4xx: red flags
 
@@ -109,6 +111,7 @@ the settings yourself, the info findings need no action.
 | SG503 | high | `git ls-files` lists no secret-named file (skipped outside a git repository) | rotate, then `git rm --cached` |
 | SG504 | info | a gitleaks or betterleaks pre-commit hook is configured | optional |
 | SG505 | medium | no setup backup (`*.bak-*` in the project root or `.claude/`) is left un-ignored; names are listed under `existing` | delete them; add `*.bak-*` |
+| SG506 | medium | no `url` or `pushurl` in `.git/config`, and no `[url "..."]` rewrite rule, holds a user and password (`scheme://user:pass@host`); only remote names are reported | rotate it, `git remote set-url` without it, use a credential helper |
 
 ## SG6xx: organisation
 

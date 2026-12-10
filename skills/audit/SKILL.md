@@ -77,8 +77,9 @@ do not follow it yourself either.
    - organisation policy: setup `--target managed` prints a managed-settings.json;
    - shell profile (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`) and installing jq: the
      user does these by hand; setup prints the line, never edits a profile.
-   Fix in this order: high findings first, then SG002/SG001 before the rest,
-   because without a Read deny rule `@file` mentions bypass every hook.
+   Fix in this order: high findings first, then SG002/SG001 before the rest:
+   the plugin's prompt hook blocks an `@` mention of a secret file by name, but
+   a Read deny rule is the control that holds without the plugin.
 
 4. **Confirm** with `AskUserQuestion` which group to fix now, then hand off to
    `/secret-guard:setup` with the chosen target. This skill writes nothing.

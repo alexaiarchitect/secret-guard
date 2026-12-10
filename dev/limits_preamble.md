@@ -39,7 +39,10 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 
 ## Other limits
 
-- **The hooks see tool calls, not prompts' attachments.** A file mentioned with `@` is inserted without a tool call.
+- **The tool hooks do not see prompts' attachments.** A file mentioned with `@` is attached without a tool call, so
+  no PreToolUse or PostToolUse hook fires (tested live on 2.1.341, in `-p` mode too). Since 0.4.0 the
+  UserPromptSubmit hook reads the literal `@path` in the prompt and blocks a mention of a secret file (also in `warn`
+  mode); a file reached some other way from a mention (a symlink inside a mentioned folder) is not followed.
 - **Bash sweeps are denied; the Grep tool is rewritten.** A recursive `grep` or `rg` over a folder holding secret
   files is denied, and the reason prints a ready-to-run command with the needed exclusions ("Run instead: ..."). A
   Grep tool call is not denied but rewritten (`updatedInput`) with an exclusion glob built from
@@ -90,8 +93,16 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 - **Names that change on the way are followed within one command only.** A folder holding secret files that is
   copied, moved or archived (`cp -R`, `mv`, `rsync -a`, `ditto`, `tar c` or `zip -r` to a file) and then read under
   the new name in the same command is denied, and so is a printed secret piped into a command that writes a file
-  (`| install /dev/stdin token.txt`) and read back in the same command. Done in two separate tool calls, it is not
-  followed: each call is checked on its own. A file name passed through a commit message or another prose option is
+  (`| install /dev/stdin token.txt`) and read back in the same command. Since 0.4.0 the destinations are also kept
+  for the session (`$CLAUDE_PLUGIN_DATA/taint/<session id>`: paths only, every entry read back, compared without
+  regard to case), so a read in a later tool call, a recursive search of a folder above the copy, and a read call
+  in interpreter code are denied too. Nothing is evicted: once the store holds 64 KB (about 1000 entries), or one
+  command would copy secrets to more than 32 places, the copy is denied. A copy of secret files into the root, home,
+  session or project folder (or a folder above one) is denied, because it could not be told apart from what is
+  there; `ditto` copies a folder's contents, so its destination itself is tainted. Decrypting into a file (`gpg -d -o
+  F`, `age -d -o F`, `sops -d > F`, `ansible-vault decrypt`) taints the file; a hook loaded without the plugin data folder or a session id (a `--settings` file) keeps
+  the within-one-command behaviour. A link whose target is computed at run time (`ln -s "$(...)" k`) is treated as
+  a copy of secrets under its name (a link made inside a folder under a computed name is not followed). A file name passed through a commit message or another prose option is
   denied only when the same command also feeds `xargs`, a shell or a read loop from a pipe, or a reader from
   `$(...)`.
 - **Names read from a file or from git.** A list file is read and its names checked when it is a regular file
@@ -101,7 +112,9 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   read names from a list (`cpio -o`, `tar -T`, `zip -@`, `rsync --files-from`), which are treated like `xargs` for
   pipes too (`find . | cpio -o`). A larger list, or one elsewhere, is not checked. `git ls-files | xargs CMD` and
   `CMD $(git ls-files)` run `git ls-files` once to check the tracked names (and the targets of tracked symlinks);
-  other commands that print file names (`du -a`, `tree -fi`) are not followed.
+  `git ls-tree` and `git diff --name-only` are run the same way (plain revision and path arguments only), and `du`
+  and `tree` are treated as listers. Names from any other command (`mdfind`, `locate`, `git status`, a script) that
+  reach `xargs` with a reader make the call ask.
 - **Shell expansions.** Brace lists are expanded as bash does (`cp -R {secrets,s2}` copies `secrets`). Globs are
   expanded in the session folder, with dot files included when the command turns that on (`shopt -s dotglob`,
   `GLOBIGNORE`, zsh `setopt globdots` or a `(D)` qualifier); zsh and extglob alternations (`.e(nv|xx)`,
@@ -116,8 +129,40 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
   2.1.299 it also enforces, on macOS, a denied path that is reached through a symlink (changelog: "Fixed sandboxed
   commands on macOS being able to read or write a denied path by its real location when the denied path passes
   through a symlink"; not tested on Linux).
-- **Hard links and script files are not detected.** A hard link gives `.env` an ordinary name, and a script or
-  build target that opens a secret file or prints the environment is opaque to text matching.
+- **Hard links are checked nearby only.** A hard link gives `.env` an ordinary name. Since 0.4.0 an existing file
+  named by a command (also through a glob, after a literal `cd`, in a read call of interpreter code, or in an
+  `@`-mention) is compared (`test -ef`, no process) with the secret files of the session folder, the project folder,
+  the operand's folder and one level below each (at most 64 folders; dependency and build folders skipped). A hard
+  link to a secret file elsewhere passes, a recursive search compares names, not inodes, and the sandbox's
+  `denyRead` does not cover a hard link either (tested live on 2.1.341).
+- **Scripts and build targets ask, and only when they are small and plain.** A script run directly (`python3
+  x.py`, `python3 -m pkg.mod`, `./x.sh`, `bash x.sh`, `source x.sh`, through `uv run` or `poetry run`), a script
+  written by a heredoc in the same command, or a `make` target's recipe and its direct prerequisites, at most 64 KB,
+  is read: a line that dumps the whole environment as a command or call (`env`, `printenv`, bare `export`,
+  `os.system("env")`, `print({**os.environ})`), or reads a secret file (a read call or a reader command on the
+  path, not a mention in a string), makes the call ask.
+  Loading a secret file (`source .env`, `. ./.env`, `load_dotenv()`, `--env-file`, `include .env`) and copying a
+  template to it pass. A larger file, a module the script imports, code assembled at run time and a recipe calling
+  `$(MAKE)` are not read; the sandbox is the boundary there.
+- **Inline code is folded, not run.** Adjacent string literals (`'.e'+'nv'`, `'.e' 'nv'`) are joined and `\xHH`,
+  `\NNN` and `\u00HH` escapes decoded before the path check; a name built from `chr()`, `fromCharCode`, `join`, hex,
+  base64 or a reversed string inside an open or read call, `exec`/`eval` of decoded code, and an obfuscation
+  primitive (`chr`, `[::-1]`, `bytes([...])`, `%c`, `decodeURIComponent`, `pack("H*")`, base64) inside the argument
+  of a call that opens a file or runs a command, or assigned to a name such a call is given, are denied; a primitive
+  used elsewhere in the same code is ordinary code. A name assembled in variables
+  (`p='.e';q='nv';open(p+q)`), and Perl or Ruby string tricks without those primitives, pass. Decoders and
+  transforms in a pipeline (`base64 -d`, `base32 -d`, `basenc -d`, `xxd -r`, `rev`, `tr a-z ...`, `python3 -m base64
+  -d`, `uudecode`) feeding a shell, an interpreter, `eval`, `source`, `ssh`, `at`, `batch` or `xargs <reader>` are
+  denied, and so is literal text edited on the way (`echo ... | sed ... | sh`) or decoded into a file that the same
+  command runs; `echo -e` and `printf` output is decoded before it is checked.
+- **Output redaction differs by tool.** Bash, PowerShell and Grep output gets credential shapes, URL passwords and
+  secret-named assignments (`NAME=value`, 8 characters or more; for names such as TOKEN, SECRET or `*_KEY` only a
+  value with a digit, mixed case or 16 characters; names ending in `_ID`, `_TYPE`, `_PATH`, `_NAME` and the like are
+  not secrets), Authorization header tokens and `curl -u` passwords redacted; Read and MCP output gets shapes and URL
+  passwords only, so a shapeless value in a file Claude reads on purpose is shown. A Read result that is not text
+  (image, PDF, notebook) is not rewritten: a credential shape in it gets a block decision instead, after the fact.
+  Redaction runs in Python when python3 works (linear on large output); with jq alone it runs in blocks of 64 lines,
+  and one very long line with thousands of matches can still take seconds there (jq's substitution is quadratic).
 - **Deny rules and case.** The hook matches names case-insensitively. In a live test (Claude Code 2.1.340,
   2026-12-09, macOS with case-insensitive APFS, `--bare`) a `Read(./.env)` deny rule also denied a Read of `./.ENV`
   ("File is in a directory that is denied by your permission settings."), and without the rule the file was read. A
@@ -125,8 +170,17 @@ The hooks do not run at all in these cases, so anything that must hold belongs i
 - **Only known launchers and printers are recognised.** The hook looks through `op run --`, `doppler run --`,
   `aws-vault exec`, `dotenv run`, `direnv exec`, `berglas exec` and the other launchers in
   `hooks/patterns/env-dump.txt`, and blocks the secret printers listed there (password-manager and secret-manager
-  CLIs such as `bw get`, `lpass show`, `pass show`, `gopass show`, `keepassxc-cli show`, `ksm secret get`). A tool
-  that loads a secret file and prints it but is not on that list passes; please report it.
+  CLIs such as `bw get`, `lpass show`, `pass show`, `gopass show`, `keepassxc-cli show`, `ksm secret get`). Since
+  0.4.0 the command after `--` of any `X ... run|exec ... --` is checked as a command too, except for a package
+  runner's `run SCRIPT -- ARGS` (`npm`, `yarn`, `cargo`, `make` and similar pass those words to a script); `uv run`,
+  `poetry run`, `pdm run`, `hatch run`, `pipenv run`, `npm/pnpm/yarn exec`, `bundle exec`, `mise x --`, `nix develop
+  -c`, `nix shell -c`, `nix-shell --run`, `envchain NS`, `watchexec --`, `uvx`, `uv tool run`, `asdf exec`, `devbox
+  run`, `nodemon --exec`, `entr`, `pnpm -r/--filter ... exec`, `pnpm dlx -c` and `yarn node` are looked through, as are
+  the prefixes `flock FILE`, `setsid`, `xcrun`, `runuser -u U` and `watch`; and the option words `--show-secret(s)`,
+  `--reveal`, `--with-decryption`, `--plaintext`, `--unmask`, `--show-values` and `--no-mask` (not inside
+  quoted text, not as arguments of echo, grep or git) count as a printer unless the output goes to a file. An unknown
+  launcher without `--`, or a tool that prints a secret with none of those flags and is not on the list, passes;
+  please report it.
 - **Usability, measured.** In the reviewer's sample of 161 everyday commands (0.1.0), run on a project with `.env`,
   `secrets/` and key files, 6 were denied: five recursive `grep`/`rg` sweeps over the project root (the deny reason
   prints a command that works) and `grep -q NAME .env`. Since 0.3.0 `grep -q '^NAME=' .env` passes; recursive quiet,

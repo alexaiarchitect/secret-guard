@@ -107,8 +107,8 @@ Optional keys the template leaves out, to add if they fit your policy:
   The changelog adds two notes for Desktop administrators: hiding saved logins is paused in Desktop, except with
   telemetry off or on third-party providers where Claude Code's own settings turn on the sandbox; and to keep access
   you set `sandbox.credentials.preset` to `"none"` in managed settings, but without `parentSettingsBehavior:
-  "merge"` any setting there turns the sandbox off. secret-guard's templates do not set `preset`, and the audit
-  reports a `"none"` (SG211). The same release fixed MDM and `managed-settings.json` rules (except
+  "merge"` any setting there turns the sandbox off. secret-guard's managed template does not set `preset` (setup's user
+  target sets `"standard"` explicitly since 0.4.0), and the audit reports a `"none"` (SG211). The same release fixed MDM and `managed-settings.json` rules (except
   `cleanupPeriodDays`) being ignored when server-managed settings held nothing valid; they can now stop startup
   (`sandbox.failIfUnavailable`). If you mix server-managed settings with a file or MDM policy, require 2.1.341 or
   later.

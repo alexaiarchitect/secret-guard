@@ -36,7 +36,9 @@ differ in the 2026-11-30 snapshot (2.1.332), or were open questions the snapshot
    also treat a crash, a timeout, a hook that fails to start and invalid JSON as non-blocking, and add a handler field
    `"onFailure": "block"` (2.1.295+) that makes any such failure block. See [P2](#p2-hooks-fail-open-unless-onfailure-is-block).
 3. **`@file` mentions bypass PreToolUse `Read` hooks.** A file referenced with `@` is inserted without a tool call, so
-   no hook fires. Only a `Read` deny rule (or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`) stops it. See [P4](#p4-file-mentions-bypass-pretooluse-read-hooks).
+   no tool hook fires. Only a `Read` deny rule (or `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`) stops it. See [P4](#p4-file-mentions-bypass-pretooluse-read-hooks).
+   (2026-12-10: the UserPromptSubmit hook sees the literal `@path` and can block the prompt; see
+   [N30](#n30-an-at-mention-reaches-userpromptsubmit-as-text-and-only-there).)
 4. **Grep and Glob tools are off by default on macOS, Linux and WSL**, so searches reach hooks as `Bash` calls running
    `grep` and `find`. Bash command parsing is the main read path to guard. See [P3](#p3-matcher--covers-every-tool-grep-and-glob-are-off-by-default).
 5. **`--safe-mode` and `--bare` start Claude Code without plugin hooks**, so a plugin hook is never the only control
@@ -945,6 +947,93 @@ Changelog quotes are from https://raw.githubusercontent.com/anthropics/claude-co
 - **Consequence:** the organisation guide's GitHub marketplace pinned to a SHA runs secret-guard from a copy each
   developer can edit; docs/deploy-organization.md now offers the admin-only marketplace directory, and
   docs/limits.md says so.
+
+## Added for 0.4.0 (tested live 2026-12-10, Claude Code 2.1.341)
+
+Each entry below was settled by a live run on 2026-12-10 with Claude Code 2.1.341, in a scratch project holding only
+fake marker values, with a logging hook that saved each hook's stdin. Status for all: *confirmed* (tested live).
+
+### N28. Read's PostToolUse `tool_response` shape, and which rewrites are honoured
+
+- **Status:** confirmed (tested live) · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Observed:** a Read's `tool_response` is `{"type": "text", "file": {"filePath", "content", "numLines",
+  "startLine", "totalLines"}}`; `content` is the raw text, without line-number prefixes.
+- **Observed:** an `updatedToolOutput` holding the same object with only `file.content` changed is honoured: the model
+  and the transcript see only the altered text.
+- **Observed:** an `updatedToolOutput` that is a plain string is **silently ignored**: the original content reaches
+  the model, and no error is reported.
+- **Consequence:** post-tool-use.sh rewrites only `file.content` of a `type: "text"` result and keeps every other key;
+  any other Read shape (image, PDF, notebook, unknown) is not rewritten, and a credential shape in it gets a block
+  decision with a reason instead. The documentation (since 2.1.121) says `updatedToolOutput` works for every tool; it
+  does not say that a mismatched shape is dropped without a word.
+
+### N29. MCP tool output can be rewritten with `updatedToolOutput`
+
+- **Status:** confirmed (tested live, a trivial local stdio server) · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Observed:** an MCP tool's `tool_response` is the bare content array (`[{"type": "text", "text": "..."}]`); the
+  hook input also carries `mcp_server`. Both `updatedToolOutput` and the older `updatedMCPToolOutput` replace it.
+- **Consequence:** the PostToolUse matcher includes `mcp__.*`; the hook returns `updatedToolOutput` with the same array,
+  rewriting only the `text` of `type: "text"` items (credential shapes and URL passwords; no assignment redaction).
+
+### N30. An at-mention reaches UserPromptSubmit as text, and only there
+
+- **Status:** confirmed (tested live, interactive and `-p`) · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Observed:** in `-p` mode an `@file` mention is expanded as an attachment; **no PreToolUse or PostToolUse hook
+  fires** for it, so PostToolUse cannot redact it.
+- **Observed:** the UserPromptSubmit `prompt` field holds the raw text with the literal `@notes.txt`, not the file.
+- **Observed:** a `decision: "block"` stops the run before any model call: 0 turns, no cost, nothing in the
+  transcript. The `-p` result reports `is_error: false`, subtype `success`, exit 0, and the result text
+  `UserPromptSubmit operation blocked by hook: <reason>`.
+- **Consequence:** user-prompt-submit.sh blocks a prompt that @-mentions a secret file (in `warn` mode too, since a
+  warning cannot keep the attachment out); this replaces "only a `Read` deny rule stops it" ([P4](#p4-file-mentions-bypass-pretooluse-read-hooks))
+  as far as the hook is concerned. A `Read` deny rule and `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` remain the
+  controls that do not depend on the plugin.
+
+### N31. `PreSkillShellCommand`: input, and the deny that works
+
+- **Status:** confirmed (tested live; `claude plugin validate --strict` accepts the event) · **Checked:** 2026-12-10,
+  Claude Code 2.1.341
+- **Observed input fields:** `session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `effort`,
+  `hook_event_name: "PreSkillShellCommand"`, `tool_name` (`"Bash"` or `"PowerShell"`), `tool_input.command`,
+  `tool_use_id` (for a user-invoked command shaped like `<uuid>:inner:preamble-0`, for a model-invoked one
+  `toolu_...:preamble-0`), `command_name` (`"x"` or `"plugin:z"`), `command_source` (`"projectSettings"`,
+  `"plugin"`, ...), `invoked_by` (`"user"` or `"claude"`).
+- **Observed:** `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+  "permissionDecisionReason": ...}}` denies the line, and the skill's text then holds `[not run: blocked by hook:
+  ...]`; exit 2 denies it too. **PreToolUse never fires for an inline `` !`...` `` line.**
+- **Consequence:** hooks.json registers pre-tool-use.sh for `PreSkillShellCommand` (matcher `Bash|PowerShell`,
+  `onFailure: block`); an ask or an input rewrite becomes a deny there, and the reason names the command. The hook
+  does not check `tool_use_id`'s format.
+- **Observed (2026-12-11, `claude plugin eval`, Claude Code 2.1.341):** the eval harness does not load a project's
+  commands: a case whose prompt was `/show-config` got `/show-config isn't installed in this session`, and in the
+  without-arm Claude read the command file instead. So `PreSkillShellCommand` is tested by the hook case tables and a
+  live check, not by the eval suite.
+
+### N32. Project-scope `sandbox.filesystem.denyRead` holds, except through a hard link
+
+- **Status:** confirmed (tested live, macOS) · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Observed:** with the sandbox on, `denyRead` in the project's `.claude/settings.json`, written as `"./secret.txt"`
+  or as an absolute path, stopped both `cat` and a Python script from reading the file (EPERM).
+- **Observed:** a **hard link** to the same file was **not** blocked.
+- **Consequence:** `setup --target project` writes `denyRead` in the `./` form for the project's secret files (run
+  from the project root); audit SG212 reports secret files it misses and names the hard-link gap; docs/limits.md
+  records it (`gap_hardlink_elsewhere`). The hook's `test -ef` hard-link check is the complement.
+
+### N33. `session_id`, `CLAUDE_PLUGIN_DATA` and `CLAUDE_PROJECT_DIR` in hooks
+
+- **Status:** confirmed (tested live) · **Checked:** 2026-12-10, Claude Code 2.1.341
+- **Observed:** `session_id` is in the PreToolUse input. `CLAUDE_PLUGIN_DATA` is set for a plugin's hooks
+  (`~/.claude/plugins/data/<plugin>-<marketplace or inline>`) and the folder is created automatically; hooks defined
+  in a `--settings` file do not get it. `CLAUDE_PROJECT_DIR` is set for all hooks.
+- **Consequence:** the session taint store lives in `$CLAUDE_PLUGIN_DATA/taint/<session id>`; without the variable or
+  a session id the hook keeps the within-one-command behaviour.
+
+### N34. `updatedToolOutput` for every tool (documentation)
+
+- **Status:** confirmed (documentation; N28 and N29 tested it live for Read and MCP) · **Checked:** 2026-12-10
+- **Source:** the Claude Code changelog, 2.1.121, and https://code.claude.com/docs/en/hooks (PostToolUse output).
+- **Consequence:** the PostToolUse matcher adds `Read` and `mcp__.*` (0.4.0). What the documentation leaves out is in
+  N28: a value of another shape is dropped silently, so the hook keeps each tool's shape.
 
 ---
 

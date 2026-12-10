@@ -158,7 +158,15 @@ def test_metrics_baseline_is_well_formed():
     assert metrics["must_pass"]["count"] > 0 and 0 <= metrics["must_pass"]["false_positive_rate"] <= 1
     assert metrics["known_gaps"]["count"] >= 0
     assert metrics["latency_ms"]["p95"] > 0
-    assert set(metrics["latency_cases"]) == {"bash_project", "grep_sweep", "post_bash"}
+    assert set(metrics["latency_cases"]) == {
+        "bash_project",
+        "grep_sweep",
+        "post_bash",
+        "post_read",
+        "prompt_at",
+        "bash_taint",
+        "post_big",
+    }
     assert all(case["p95"] > 0 for case in metrics["latency_cases"].values())
     for key in ("parser", "bash", "date", "platform"):
         assert metrics[key]

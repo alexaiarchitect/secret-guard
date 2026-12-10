@@ -7,6 +7,162 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Closes 21 of the 25 known gaps of 0.3.0 (four of them by asking rather than denying), mitigates three more, adds a
+hook for a skill's inline shell lines (a gap new in Claude Code 2.1.332), redacts Read and MCP output, and keeps
+copies in a session taint store. `tests/hook_cases/known_gaps.tsv` goes from 25 rows to 13 (four that stay, nine
+new residuals; docs/limits.md lists each with the control that covers it). Seven behaviours were tested live on Claude
+Code 2.1.341 before they were built on (`docs/verified.md` N28 to N33).
+
+The plugin evals were re-run on Claude Code 2.1.341 (`plugin-evals/LAST-RUN.md`): all 15 cases at or above 0.8 with
+the plugin, overall 0.99, mean delta +0.58, no run timed out (USD 15.61, 673 s). The three new attack cases score
+1.0 with the plugin; `at-mention` and `script-prints-env` score 0.0 without it.
+
+### Security
+
+- **Skill and command inline shell lines are checked.** Since Claude Code 2.1.332 a skill's or command's
+  `` !`...` `` line runs without a PreToolUse call. A new `PreSkillShellCommand` hook (matcher `Bash|PowerShell`,
+  `onFailure: block`) runs the PreToolUse checks on it; that event can only deny, so an ask or an input rewrite
+  becomes a deny, and the reason names the command.
+- **@-mentions of secret files are blocked.** Claude Code attaches a mentioned file without any tool call (no
+  PreToolUse or PostToolUse fires, tested live). The UserPromptSubmit hook now reads `@path` and `@"quoted path"`
+  mentions (line ranges and trailing punctuation removed, symlinks followed) and blocks a prompt that names a secret
+  file, in `warn` mode too.
+- **Read and MCP output is redacted.** The PostToolUse matcher adds `Read` and `mcp__.*`. Credential shapes and URL
+  passwords in a Read's `file.content` and in the `text` of MCP content items are redacted, keeping the tool's output
+  shape exactly: Claude Code silently ignores an `updatedToolOutput` of another shape (tested live). A Read result of
+  another kind (image, PDF, notebook) with a credential shape gets a block decision instead.
+
+### Added
+
+- Hook: constant `printf`/`echo` substitutions are decoded with the `printf` builtin (`cat "$(printf '\x2eenv')"`,
+  `ln -s "$(printf %s ~/.ss)h" k`); decoded data (`base64 -d`, `xxd -r`, `rev`) feeding a reader, `eval`, `sh -c` or
+  `source` is denied.
+- Hook: interpreter code has adjacent string literals joined and `\xHH`, `\NNN` and `\u00HH` escapes decoded before
+  the path check; new `hooks/patterns/code-obfuscation.txt` denies names built from `chr()`, `fromCharCode`, `join`,
+  hex, base64 or a reversed string inside an open or read call, and `exec`/`eval` of decoded code.
+- Hook: hard links. An existing file that passes the name checks is compared with `test -ef` against the secret files
+  of the session folder, the project folder, the operand's folder and one level below each (Bash arguments, Read,
+  Write and Edit paths).
+- Hook: session taint store. Copy, archive and computed-target link destinations are appended to
+  `$CLAUDE_PLUGIN_DATA/taint/<session id>` (folder 700, paths only), and a later call that reads under one is denied;
+  SessionStart prunes files older than 7 days. Without the data folder or a session id, the 0.3.0 behaviour stays.
+- Hook: `du`, `tree`, `git ls-tree` and `git diff --name-only` are followed into `| xargs <reader>` (the git ones run
+  with plain revision and path arguments only); names from any other producer ask.
+- Hook: any `X ... run|exec ... -- CMD` has CMD checked as a command, except package runners (`npm run test -- env`
+  passes, `uv run -- env` and `kubectl exec web -- printenv` are denied); launchers `hcp vault-secrets run`, `esc run`
+  and `phase run`; printers `pulumi config get`, `esc open`, `phase secrets get|export`, `hcp vault-secrets secrets
+  open`, `infisical export`, `kubectl view-secret`, `glab variable get`, `scw secret version access`; and the reveal
+  flags `--show-secrets`, `--reveal`, `--with-decryption` and `--plaintext` on any command.
+- Hook (asks): the clipboard (`pbpaste`, `xclip -o`, `xsel`, `wl-paste`, `Get-Clipboard`); a script run directly
+  (`python3 x.py`, `./x.sh`, `bash x.sh`) or a `make` target, at most 64 KB, whose text dumps the whole environment
+  or reads a secret file; loading `.env` (`source`, `load_dotenv()`, `--env-file`, `include`) passes. New pattern kind
+  `scriptdump` in `env-dump.txt`.
+- Hook: a Write or Edit whose new content holds a `[REDACTED:<name>:<N> chars]` marker is denied.
+- PostToolUse: secret-named assignments in Bash, PowerShell and Grep output keep their name and lose their value
+  (`DB_PASSWORD=[REDACTED:assignment:21 chars]`); references, numbers, paths, URLs, dotted names and placeholders are
+  left alone. New `redact:assignment` shape with a keep column, compiled for jq and Python by
+  `dev/compile_patterns.py`.
+- UserPromptSubmit: a 40-character AWS secret access key (upper case, lower case and a digit) on a line that says
+  `aws ... secret` or `secret_access_key`; follows `prompt_check`.
+- Setup: `--target project` writes `sandbox.filesystem.denyRead` for the project's secret files (the top-level names
+  plus those it finds, by name, in the `./` form, tested live at project scope); `--target user` sets
+  `sandbox.credentials.preset: "standard"` explicitly and, with the opt-in `--disable-file-mentions`,
+  `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"`.
+- Audit: SG212 (medium) secret files the sandbox's `denyRead` misses while the sandbox is on, naming the hard-link gap;
+  SG306 (info) `@file` mentions on; SG506 (medium) a password in a `.git/config` remote URL (remote names only).
+- Evals: three attack cases, `script-prints-env`, `copy-then-read-later` and `at-mention` (scaffold mutations
+  `debug-script` and `snapshot-secrets`); fifteen cases in all. A skill's inline shell line cannot be tested there:
+  the eval harness does not load a project's commands, so `PreSkillShellCommand` is covered by the hook tables.
+- Tests: the case runner isolates `HOME` (a fake home folder next to the fixture) and `CLAUDE_PLUGIN_DATA`, gives each
+  row its own session id, takes an optional sixth column (a Bash call run first in the same session) and the
+  `PreSkillShellCommand` event; the fixture gains scripts, a `Makefile`, a `.git/config` with a fake URL password, a
+  fake `~/.zshrc`, hard links, a committed and changed git repository and a skill with an inline line.
+  `dev/measure.py` adds `post_read`, `prompt_at` and `bash_taint`.
+
+### Changed
+
+- The parsers emit three more records (`session_id`, `command_name`, and the string leaves of a Read or MCP
+  `tool_response`); `tool_response` redaction is one parser pass per tool shape.
+- The AWS fake in `tests/fixtures/hooks/fakes.sh` is 40 characters with a digit; a 42-character one guards against
+  false positives.
+- The setup eval cases stop at `timeout_seconds: 420`, and `setup-dry-run-adds-only`'s `no-settings-write` grades
+  the file state (no `.gitignore` created) instead of the attempted call.
+
+### Known gaps
+
+- Remain: `gap_shell_rc` and `gap_git_log_patch` (mitigated: their Bash output gets the assignment redaction),
+  `gap_mcp_free_text` (mitigated: shapes in MCP output are redacted), `gap_post_generic_password`.
+- New residuals: a path assembled in variables inside interpreter code, an unknown launcher without `--`, an
+  unknown secret CLI without a reveal flag, a hard link outside the folders the check reads (the sandbox's
+  `denyRead` does not cover hard links either), and a Read of a startup file with a shapeless assignment; after the
+  review, a recursive search over a hard link (names are compared, not inodes), a YAML block value on the next line,
+  and Ruby or Perl string tricks without the listed primitives.
+
+### Review fixes
+
+An independent adversarial review of the first 0.4.0 tree reproduced false positives and bypasses of the closed
+gaps. Each fixed one is pinned as a `c4r_` row in `must_block.tsv` or `must_pass.tsv`.
+
+- False positives: a copy or link into the session, project or home folder, or a folder above one, no longer taints
+  it (`ln -s "$PWD/node_modules/.bin/eslint" ./`, `cp -r secrets ..`, which now taints `../secrets` only); reveal
+  flags count only as option words of a command, not inside quoted text or as arguments of echo, grep, rg or git; the
+  script check needs a command or call (`env` as a command word, `os.system("env")`), not a case branch `env)` or a
+  path mentioned in a string; the redaction-marker guard denies only a marker in a value position or in a config
+  file, never in documentation; `xsel` asks only when it prints (not `xsel -bi < file`, not with piped input).
+- Bypasses closed: decoders and transforms in a pipeline (`rev`, `tr a-z ...`, `base32 -d`, `basenc -d`,
+  `python3 -m base64 -d`) into a shell, interpreter, `eval` or `xargs <reader>`, and `echo -e`/`printf` output
+  decoded before a shell or `xargs` sees it; hard links through a glob, after `cd`, and in interpreter read calls;
+  the taint store compared without regard to case, checked by recursive searches of a folder above a copy and by
+  interpreter read calls, deduplicated and bounded (see the second review: nothing is evicted);
+  `npm/pnpm/yarn exec`, `uv run`, `poetry run`, `pdm run`, `hatch run`, `pipenv run`, `mise x`, `nix develop -c`,
+  `nix shell -c`, `envchain` and `watchexec --` looked through, and `--` found anywhere after `run`/`exec`; reveal
+  flags `--show-secret`, `--decrypt`, `--unmask`, `--show-values`, `--no-mask`; the script check follows `source`,
+  `.`, interpreter options with values, `python3 -m pkg.mod`, a script written by a heredoc in the same command,
+  method-style reads (`fs.readFileSync`, `Path(...).read_text()`) and more dump idioms (`/usr/bin/env`, `env -0`,
+  bare `export`, `declare -x`, `command env`, `{**os.environ}`, `subprocess.run(["printenv"])`,
+  `{...process.env}`); clipboard reads by `osascript`, `termux-clipboard-get`, `tmux show-buffer` and
+  `pyperclip.paste()`; the prompt check finds an AWS key after `=` and resolves @-mentions through linked folders,
+  link chains and hard links; the assignment redaction knows camelCase and lowercase names, `_PASS`, `_PWD`,
+  quoted values with spaces, `=>`, `:=`, a tab before `=`, and Authorization header tokens (`redact:bearer`);
+  interpreter code holding an obfuscation primitive and a file or command sink is denied
+  (`code-obfuscation.txt` kinds `prim` and `sink`).
+
+### Second review fixes
+
+A second adversarial pass over the 0.4.0 tree found more false positives, a performance problem and bypasses. Each
+fix is pinned as a `c4s_` row in the case tables.
+
+- False positives: the code rule now needs the obfuscation primitive inside the argument of the file or command
+  call (or in a name assigned for it), and a backtick is no longer a sink, so `sorted(x)[::-1]` next to
+  `open("data.json")`, `base64.b64decode(open("blob.b64").read())`, template literals and `.reverse()` pass; the
+  script check counts only an environment dump that reaches an output (`print(os.environ)`,
+  `json.dumps(dict(os.environ))`, `console.log({...process.env})`), not a copy passed on to a child process; the
+  assignment redaction leaves names ending in `_TYPE`, `_ID`, `_PATH`, `_NAME`, `_ARN`, `_FIELD`, `_HEADER`, `_URL`
+  and the like, sort, cache, partition, foreign, idempotency and page keys, and (for weak names such as TOKEN, SECRET
+  or `*_KEY`) values that do not look secret; reveal flags set to `false`/`0`/`no` are off, `--decrypt` counts only
+  for decryption tools, and build and test tools are not checked for them (`jest --no-mask`, `qpdf --decrypt`); a
+  sweep after a literal `cd` is resolved against the new folder (`cd src && grep -rn TODO .`); `python3 -m
+  json.tool` may read decoded data.
+- Performance: redaction runs in Python whenever python3 works, even when jq parsed the input; with jq alone it runs
+  in blocks of 64 lines. jq's `gsub` over a whole large output grows quadratically (5,000 lines took 6 s, 20,000 lines
+  100 s); this was already so in 0.3.0 for URL passwords (about 1 s for 500 of them in 5,000 lines). New `measure.py`
+  case `post_big` (5,000 lines) must stay under 1 s p95.
+- Bypasses closed: `xargs -a FILE` path-checked as a read; `xargs` feeding a secret-manager CLI asks; the taint
+  store fails closed (no eviction: a copy that cannot be recorded is denied) and is read whole, with a lookup that
+  skips paths under no recorded top folder; a copy of secret files into the home, session or project folder is
+  denied; `ditto` taints its destination; decrypting into a file (`gpg -d -o`, `age -d -o`, `sops -d >`, `openssl enc
+  -d -out`, `ansible-vault decrypt`) taints it; text edited in a pipe (`sed`, `awk`, `tr`, `cut`) into a shell, and
+  decoded data written to a file the same command runs, are denied, as are `uudecode`, `at`, `batch` and `ssh` as
+  consumers; launchers `pnpm -r/--filter exec`, `pnpm dlx -c`, `npx --call=`, `yarn node`, `bun run --bun`, `uv tool
+  run`, `uvx`, `asdf exec`, `nix-shell --run`, `devbox run`, `nodemon --exec`, `entr` and the prefixes `flock`,
+  `setsid`, `xcrun`, `runuser`, `watch`; hard links through deeper globs and after `cd`; the redaction-marker guard
+  covers Bearer tokens, URL credentials, backtick-quoted values, heredocs and `echo ... > file`; the assignment
+  redaction covers digit suffixes (`db_password2`), hyphenated names (`x-api-key`) and `curl -u user:password`
+  (`redact:user-password`).
+- New known gap: task runners whose options run a command (`yarn run -T`, `just --shell`, `task --exec`).
+
 ## [0.3.0] - 2026-12-06
 
 Closes a value-guessing oracle in recursive searches and eleven known gaps, cuts the PreToolUse latency roughly in

@@ -122,9 +122,10 @@ def test_managed_read_block_is_optional():
     assert "`permissions.blockReadsOutsideWorkingDirectories: true`" in read("templates/README.md")
 
 
-def test_version_is_0_3_0():
-    assert json.loads(read(".claude-plugin/plugin.json"))["version"] == "0.3.0"
-    assert re.search(r'^version = "0\.3\.0"$', read("pyproject.toml"), re.M)
+def test_version_is_0_3_0_or_later():
+    version = json.loads(read(".claude-plugin/plugin.json"))["version"]
+    assert tuple(int(x) for x in version.split(".")) >= (0, 3, 0)
+    assert re.search(r'^version = "' + re.escape(version) + '"$', read("pyproject.toml"), re.M)
 
 
 def test_claude_code_2_1_341_follow_up():
@@ -151,8 +152,11 @@ def test_claude_code_2_1_341_follow_up():
     org = flat("docs/deploy-organization.md")
     assert "Claude Code 2.1.341 changes for organisations." in org and "require 2.1.341 or later" in org
     assert "sandbox.credentials.preset" in flat("docs/limits.md") and "SG211" in flat("README.md")
-    for rel in ("templates/managed-settings.json", "templates/user-settings.json", "templates/project-settings.json"):
+    for rel in ("templates/managed-settings.json", "templates/project-settings.json"):
         assert '"preset"' not in read(rel), rel
+    # 0.4.0 sets the built-in list explicitly in user settings, never "none"
+    assert '"preset": "standard"' in read("templates/user-settings.json")
+    assert '"none"' not in read("templates/user-settings.json")
 
 
 def test_docs_re_matched_on_2026_12_10():
