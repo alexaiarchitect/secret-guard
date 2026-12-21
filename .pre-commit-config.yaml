@@ -37,7 +37,7 @@ repos:
         args: ["-w", "-i", "2"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-check
       - id: ruff-format
