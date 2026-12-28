@@ -26,7 +26,7 @@ repos:
         exclude: ^tests/(fixtures|fixture-plugin|hook_cases)/
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1
+    rev: v0.12.0.1
     hooks:
       - id: shellcheck
 
@@ -37,7 +37,7 @@ repos:
         args: ["-w", "-i", "2"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
       - id: ruff-format
@@ -85,7 +85,7 @@ repos:
         always_run: true
 
   - repo: https://github.com/alexaiarchitect/plugin-ci
-    rev: f5457db0976dae96eeb9ea82fd5c28a865e996aa # frozen: v0.3.0
+    rev: 104eec289d5c679cf5e6c2c76726a00d00f87c5e # frozen: v0.3.1
     hooks:
       - id: plugin-validate
       - id: plugin-pytest
